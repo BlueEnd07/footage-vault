@@ -503,7 +503,9 @@ private fun InfoSheet(it: Item, onChangeDate: () -> Unit) {
             if (it.size > 0) BackupWorker.fmtSize(it.size) else null, if (it.isPhoto) null else fmtDur(it.durationMs)).joinToString(" · ")
         InfoRow(if (it.isPhoto) Icons.Outlined.Image else Icons.Outlined.Movie, it.name, meta)
         if (it.place != null) InfoRow(Icons.Outlined.Place, it.place, "%.4f, %.4f".format(it.lat, it.lon))
-        val (icon, text) = when (it.status) {
+        val (icon, text) = if (it.isMoving && it.status != "failed") Icons.Outlined.CloudUpload to
+            (if (it.status == "uploading") "Moving to YouTube · ${(it.progress * 100).toInt()}%" else "On Telegram · moving to YouTube")
+        else when (it.status) {
             "backed_up", "youtube" -> Icons.Outlined.CloudDone to "Backed up"
             "failed" -> Icons.Outlined.ErrorOutline to "Backup failed"
             "local" -> Icons.Outlined.Smartphone to "Only on this phone (folder not backed up)"

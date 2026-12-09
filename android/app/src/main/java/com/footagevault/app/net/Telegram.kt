@@ -297,6 +297,9 @@ object Telegram {
     suspend fun download(ctx: Context, it: Item, onProgress: (Float) -> Unit): String =
         (cachedCopy(it.id) ?: fetch(ctx, it, onProgress)).also { path -> copies[it.id] = path }
 
+    /** Frees a fetched original that was saved or moved somewhere else (it's fetched again if it's opened later). */
+    fun dropCopy(itemId: Long) { copies.remove(itemId)?.let { File(it).delete() } }
+
     private suspend fun fetch(ctx: Context, it: Item, onProgress: (Float) -> Unit): String = coroutineScope {
         val c = start(ctx) ?: throw TelegramException(401, "Telegram isn't connected")
         val f = fileOf(ctx, it)

@@ -340,6 +340,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- download to the phone ----------
+    /** What "Download to phone" is doing right now: [done] of [total] saved, and how far the current one is. */
+    data class Saving(val done: Int, val total: Int, val name: String, val progress: Float)
+    private val _saving = MutableStateFlow<Saving?>(null)
+    val saving = _saving.asStateFlow()
+    private var saveJob: kotlinx.coroutines.Job? = null
+    fun stopSaving() { saveJob?.cancel() }
+
+    /** Videos picked for download that only YouTube has ([ytId] when it's a single one). */
+    data class YouTubeOnly(val count: Int, val ytId: String?)
+    private val _ytOnly = MutableStateFlow<YouTubeOnly?>(null)
+    val ytOnly = _ytOnly.asStateFlow()
+    fun dismissYtOnly() { _ytOnly.value = null }
+
+    /**
+     * Saves the original files back into the phone's gallery (Movies / Pictures › Footage Vault). Originals are kept on
+     * Telegram; YouTube doesn't hand videos back to apps, so ones that only live there are explained instead.
+     */
+    fun saveToPhone(list: List<Item>) {
+        if (saveJob?.isActive == true) return say("Still saving the last ones…")
+        val here = list.count { it.onPhone && it.uri != null }
+        val fetch = list.filter { !(it.onPhone && it.uri != null) && it.tgMsg != null }
+        val onYt = list.filter { !(it.onPhone && it.uri != null) && it.tgMsg == null && it.ytId != null }
+        saveJob = viewModelScope.launch(Dispatchers.IO) {
+            var saved = 0
+            var problem: String? = null
+            try {
+                for ((i, it) in fetch.withIndex()) {
+                    _saving.value = Saving(i, fetch.size, it.name, 0f)
+                    // The original is fetched into the app first, then copied into the gallery.
+                    if (ctx.cacheDir.usableSpace < 2 * it.size + 300_000_000L) { problem = "Not enough free space on the phone"; break }
+                    val path = Telegram.download(ctx, it) { p -> _saving.value = Saving(i, fetch.size, it.name, p) }
+                    if (com.footagevault.app.data.Gallery.save(ctx, it, java.io.File(path))) saved++
+                    Telegram.dropCopy(it.id)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                problem = "Stopped"
+            } catch (e: Exception) {
+                problem = e.message ?: "Couldn't save to the phone"
+            } finally {
+                _saving.value = null
+            }
+            val what = if (saved == 0) null else "Saved ${if (saved == fetch.size) com.footagevault.app.data.countWords(fetch) else "$saved of ${fetch.size}"} to the phone"
+            when {
+                problem != null -> say(listOfNotNull(problem, what).joinToString(" · "))
+                what != null -> say("$what, in the gallery's Footage Vault folder")
+                onYt.isEmpty() && here > 0 -> say(if (here == 1) "It's already on the phone" else "They're already on the phone")
+                onYt.isEmpty() -> say("Nothing to download")
+            }
+            if (onYt.isNotEmpty() && problem != "Stopped") _ytOnly.value = YouTubeOnly(onYt.size, onYt.singleOrNull()?.ytId)
+        }
+    }
+
     // ---------- free up space ----------
     fun freeCandidates() = items.value.filter { it.onPhone && it.status == "backed_up" && it.uri != null }
 
@@ -432,7 +485,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * a YouTube-only entry disappears.
      */
     private fun forgetYouTubeCopy(item: Item) {
-        if (item.onTelegram && item.tgMsg != null) return  // still on Telegram
+        if (item.tgMsg != null) {  // still on Telegram (also one that was moved to YouTube and kept there): a Telegram item again
+            if (item.ytId != null) db.update(item.id, "yt_id" to null, "store" to "telegram", "status" to "backed_up", "privacy" to null, "upload_url" to null)
+            return
+        }
         if (item.onPhone) db.update(item.id, "yt_id" to null, "status" to "excluded", "privacy" to null, "upload_url" to null)
         else db.delete(item.id)
     }
@@ -535,7 +591,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun retryAll() = io {
         val failed = db.items("status='failed'")
-        val again = failed.filter { it.onPhone }  // the file has to be on the phone to upload it
+        // The file has to be on the phone to upload it, or still on Telegram (a video being moved to YouTube).
+        val again = failed.filter { it.onPhone || it.isMoving }
         db.updateAll(again.map { it.id }, "status" to "queued", "attempts" to 0, "error" to null)
         val stuck = db.items("status='queued' AND (attempts > 0 OR error IS NOT NULL)")
         db.updateAll(stuck.map { it.id }, "attempts" to 0, "error" to null)
@@ -614,6 +671,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Photo access was just allowed, or the channel became ready: pick up the photos. */
     fun tgChanged() = io { Router.reroute(db, prefs); MediaScanner.scan(ctx); BackupWorker.runNow(ctx) }
     fun setShortMinutes(min: Int) { prefs.tgShortMinutes = min; tgChanged() }
+
+    // ---------- Telegram videos → YouTube ----------
+    /**
+     * Sends every video that's only on Telegram to YouTube, and all new videos from now on (photos stay on Telegram).
+     * The backup run does the work: videos still on the phone upload from there, the others are fetched back from
+     * Telegram a few at a time. With [deleteFromTelegram], each Telegram post is deleted once YouTube has the video.
+     */
+    fun moveTelegramToYouTube(deleteFromTelegram: Boolean) = io {
+        if (!prefs.signedIn) return@io say("Sign in to YouTube first")
+        prefs.tgShortMinutes = 0
+        prefs.tgMoveDelete = deleteFromTelegram
+        Router.reroute(db, prefs)  // short videos still waiting for Telegram go to YouTube instead
+        val list = db.items().filter { it.isTelegramOnlyVideo }
+        var n = 0
+        for (it in list) if (db.updateIf(it.id, "store='telegram' AND status='backed_up' AND yt_id IS NULL",
+                "store" to "youtube", "status" to "queued", "progress" to 0f, "attempts" to 0, "error" to null, "upload_url" to null)) n++
+        prefs.lastPull = 0L  // check the channel first: ones that are already there aren't uploaded again
+        BackupWorker.runNow(ctx)
+        say(when (n) { 0 -> "New videos go to YouTube from now on"; 1 -> "Moving 1 video to YouTube"; else -> "Moving $n videos to YouTube" })
+    }
+
+    /** Videos that haven't gone up yet stay on Telegram after all. One that's uploading right now finishes. */
+    fun stopTelegramMove() = io {
+        var n = 0
+        for (it in db.items().filter { m -> m.isMoving }) {
+            val back = arrayOf<Pair<String, Any?>>("store" to "telegram", "status" to "backed_up", "progress" to 1f, "attempts" to 0,
+                "error" to null, "upload_url" to null)
+            // A copy fetched back from Telegram for the upload goes too.
+            val copy = if (it.isImport) arrayOf<Pair<String, Any?>>("on_phone" to false, "uri" to null) else emptyArray()
+            if (!db.updateIf(it.id, "status IN ('queued','failed') AND yt_id IS NULL AND store='youtube'", *back, *copy)) continue
+            n++
+            if (it.isImport) com.footagevault.app.data.Importer.deleteCopy(it)
+        }
+        say(when (n) { 0 -> "Nothing left to stop"; 1 -> "Stopped. 1 video stays on Telegram."; else -> "Stopped. $n videos stay on Telegram." })
+    }
+
+    /** Moved videos that are still in the Telegram channel too: delete those posts (each is checked on YouTube first). */
+    fun deleteMovedFromTelegram() {
+        prefs.tgMoveDelete = true
+        BackupWorker.runNow(ctx)
+        say("Deleting them from Telegram as YouTube confirms each one")
+    }
 
     companion object {
         /** Videos per system delete prompt. */

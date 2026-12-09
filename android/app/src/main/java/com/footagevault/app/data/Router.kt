@@ -10,9 +10,12 @@ object Router {
         else -> "youtube"
     }
 
-    /** After Telegram is connected or the cut-off changes: re-route videos that haven't started uploading. */
+    /**
+     * After Telegram is connected or the cut-off changes: re-route videos that haven't started uploading.
+     * Videos already in the channel (being moved to YouTube) keep their route.
+     */
     fun reroute(db: Db, prefs: Prefs) {
-        for (it in db.items("status='queued' AND upload_url IS NULL AND (store IS NULL OR kind='video')")) {
+        for (it in db.items("status='queued' AND upload_url IS NULL AND tg_msg IS NULL AND (store IS NULL OR kind='video')")) {
             val s = store(prefs, it.kind, it.durationMs, it.size)
             if (s != it.store) db.update(it.id, "store" to s)
         }

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -172,6 +173,7 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
     val duplicates by vm.duplicates.collectAsState()
     val update by vm.update.collectAsState()
     val updateProgress by vm.updateProgress.collectAsState()
+    val saving by vm.saving.collectAsState()
     var crash by remember { mutableStateOf(CrashLog.last(ctx)) }  // saved when the app last crashed
     LaunchedEffect(Unit) { vm.checkForUpdate() }
     var page by remember { mutableStateOf<Page>(when (startScreen) { "free" -> Page.Filtered(Filter.FREE); "problems" -> Page.Filtered(Filter.PROBLEMS); "uploading" -> Page.Filtered(Filter.UPLOADING); else -> Page.Videos }) }
@@ -259,6 +261,8 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
                     Box {
                         IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(more, { more = false }) {
+                            DropdownMenuItem(text = { Text("Download to phone") }, leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                                onClick = { more = false; vm.saveToPhone(selItems); selected.clear() })
                             DropdownMenuItem(text = { Text("Change date") }, leadingIcon = { Icon(Icons.Outlined.EditCalendar, null) },
                                 onClick = { more = false; redating = selItems })
                             val priv = selItems.count { it.ytId != null && it.privacy == "private" }
@@ -355,6 +359,10 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
                                             if (prog != null) "Downloading… ${(prog * 100).toInt()}%" else u.notes.lines().firstOrNull { it.isNotBlank() } ?: "Tap Update to install it.",
                                             if (prog != null) "…" else "Update") { if (prog == null) vm.installUpdate() }
                                     }
+                                    saving?.let { s ->
+                                        Notice(Icons.Outlined.Download, "Saving to the phone · ${s.done + 1} of ${s.total}",
+                                            "${s.name} · ${(s.progress * 100).toInt()}%", "Stop", onAction = vm::stopSaving)
+                                    }
                                     if (!signedIn) Notice(Icons.Outlined.CloudOff, "Sign in to start backing up", "Your videos stay on the phone until then.", "Sign in", onAction = vm::signIn)
                                     if (p is Page.Videos || (p is Page.Filtered && p.f == Filter.FREE)) {
                                         val free = vm.freeCandidates()
@@ -433,6 +441,28 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
         },
         dismissButton = { TextButton(onClick = vm::dismissUnlistHelp) { Text("OK") } },
     )
+    // "Download to phone" on videos that only YouTube has.
+    val ytOnly by vm.ytOnly.collectAsState()
+    ytOnly?.let { y ->
+        AlertDialog(
+            onDismissRequest = vm::dismissYtOnly,
+            title = { Text(if (y.count == 1) "This video is only on YouTube" else "${y.count} videos are only on YouTube") },
+            text = {
+                Text("YouTube doesn't give videos back to apps, so ${if (y.count == 1) "it" else "they"} can't be downloaded from here. " +
+                    "You can download your own videos in YouTube Studio (studio.youtube.com, best on a computer): " +
+                    "Content → ⋮ next to the video → Download.\n\n" +
+                    "Photos and videos backed up to Telegram are kept as the original files, and those download here.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.dismissYtOnly()
+                    val url = y.ytId?.let { "https://studio.youtube.com/video/$it/edit" } ?: "https://studio.youtube.com"
+                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                }) { Text("Open YouTube Studio") }
+            },
+            dismissButton = { TextButton(onClick = vm::dismissYtOnly) { Text("OK") } },
+        )
+    }
     deleting?.let { list ->
         DeleteDialog(list, vm, onDeleted = { if (viewer != null) viewerRemoved = viewerRemoved + it.map { x -> x.id } }) { deleting = null; selected.clear() }
     }

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,7 +41,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.footagevault.app.data.countWords
 import com.footagevault.app.net.Telegram
+import com.footagevault.app.work.BackupWorker
 
 /**
  * Settings → Telegram: connect your own Telegram account (API ID + hash from my.telegram.org, phone, code),
@@ -140,5 +145,82 @@ private fun ReadyPane(vm: AppViewModel, s: Telegram.State.Ready) {
             Text(label)
         }
     }
+    MoveToYouTube(vm) { minutes = 0 }
     TextButton(onClick = vm::tgDisconnect) { Text("Disconnect Telegram") }
+}
+
+/**
+ * Videos that went to Telegram can be moved to YouTube: a button with what it involves, how the move is going,
+ * and, once they're on YouTube, deleting the copies left in Telegram.
+ */
+@Composable
+private fun MoveToYouTube(vm: AppViewModel, onMoved: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val small = MaterialTheme.typography.bodySmall
+    val items by vm.items.collectAsState()
+    val only = items.filter { it.isTelegramOnlyVideo }
+    val moving = items.filter { it.isMoving }
+    val both = items.filter { !it.isPhoto && it.tgMsg != null && it.ytId != null && it.status == "backed_up" }
+    var deleting by remember { mutableStateOf(vm.prefs.tgMoveDelete) }
+    var askMove by remember { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
+    if (only.isEmpty() && moving.isEmpty() && both.isEmpty()) return
+
+    Text("Videos on Telegram", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
+    if (moving.isNotEmpty()) {
+        val failed = moving.count { it.status == "failed" }
+        Text("${countWords(moving)} on the way to YouTube. It carries on in the background; Library → Uploading shows how it's going." +
+            if (failed > 0) " $failed didn't work: see Library → Problems." else "", style = small, color = muted)
+        TextButton(onClick = vm::stopTelegramMove) { Text("Stop moving") }
+    }
+    if (only.isNotEmpty()) {
+        Text("${countWords(only)} (${BackupWorker.fmtSize(only.sumOf { it.size })}) ${if (only.size == 1) "is" else "are"} only on Telegram.",
+            style = small, color = muted)
+        Button(onClick = { askMove = true }) { Text("Move to YouTube") }
+    }
+    if (both.isNotEmpty()) {
+        if (deleting) Text("${countWords(both)} moved to YouTube. Their Telegram copies are deleted as YouTube confirms each one.", style = small, color = muted)
+        else {
+            Text("${countWords(both)} ${if (both.size == 1) "is" else "are"} on YouTube and still in Telegram as the original file${if (both.size == 1) "" else "s"}.",
+                style = small, color = muted)
+            OutlinedButton(onClick = { askDelete = true }) { Text("Delete from Telegram") }
+        }
+    }
+
+    if (askMove) {
+        var delete by remember { mutableStateOf(deleting) }
+        AlertDialog(
+            onDismissRequest = { askMove = false },
+            title = { Text("Move ${countWords(only)} to YouTube?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("They upload to your YouTube channel in the background, after anything new that's waiting. " +
+                        "New videos go to YouTube from now on. Photos stay on Telegram: YouTube can't hold photos.")
+                    Text("YouTube only takes so many uploads a day, so a big move can take several days. It picks up again by itself.",
+                        style = small, color = muted)
+                    Row(Modifier.fillMaxWidth().clickable { delete = !delete }, verticalAlignment = Alignment.Top) {
+                        Checkbox(delete, { delete = it })
+                        Column(Modifier.padding(top = 12.dp)) {
+                            Text("Delete them from Telegram afterwards")
+                            Text("Each one only after YouTube has finished with it" +
+                                (if (both.isNotEmpty()) ", including the ${both.size} already moved" else "") +
+                                ". Leave this off to keep the original files in Telegram too: YouTube keeps its own " +
+                                "re-encoded copy and doesn't give videos back to apps, so Download to phone needs the Telegram file.",
+                                style = small, color = muted)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { askMove = false; deleting = delete; vm.moveTelegramToYouTube(delete); onMoved() }) { Text("Move") }
+            },
+            dismissButton = { TextButton(onClick = { askMove = false }) { Text("Cancel") } },
+        )
+    }
+    if (askDelete) ConfirmDialog(
+        "Delete ${countWords(both)} from Telegram?",
+        "Each video is checked on YouTube first (processed, same length), then its Telegram post is deleted for good.\n\n" +
+            "After that only YouTube's re-encoded copy is left, and YouTube doesn't give videos back to apps: " +
+            "Download to phone won't work for these any more.",
+        "Delete from Telegram", onConfirm = { askDelete = false; deleting = true; vm.deleteMovedFromTelegram() }, onDismiss = { askDelete = false })
 }

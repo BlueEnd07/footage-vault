@@ -81,6 +81,37 @@ the upload completed with the same size. Items that left the phone are opened wi
 Photos are scanned from MediaStore only when Telegram is set up and photo access (`READ_MEDIA_IMAGES`) is granted.
 Uploads to Telegram run before the YouTube queue in the same backup run, with their own lock.
 
+### Moving Telegram videos to YouTube
+
+**Move to YouTube** (`AppViewModel.moveTelegramToYouTube`) sets `tgShortMinutes` to 0 and turns every video whose only
+backup is Telegram (`Item.isTelegramOnlyVideo`) into a *moving* row: `store='youtube'`, `status='queued'`, `tg_msg`
+kept, no `yt_id` (`Item.isMoving`). There is no extra column; `Router.reroute` leaves rows with a `tg_msg` alone.
+
+`BackupWorker` does the rest in its normal run. The YouTube lanes take new footage first and moving rows after it
+(`ORDER BY tg_msg IS NOT NULL, recorded`). A moving row that is still on the phone uploads from the phone file. One
+that isn't is fetched by `fetchMoves`: `Telegram.download`, then the file is moved to `files/imports/` and the row gets
+a `file:` uri, exactly like a Google Photos import, so the lanes upload it and `Importer.cleanBackedUp` deletes the
+copy once the row is `backed_up`. At most three copies (or 1.5 GB) are fetched ahead, and nothing is fetched while
+uploads are paused or over the daily limit. The upload uses the same title and description as any other
+(`Sync.uploadMeta`), and the channel is pulled first, so a video that is already there is linked instead of uploaded.
+
+The Telegram post is only deleted when `Prefs.tgMoveDelete` is on (the dialog's checkbox, or **Delete from Telegram**
+later): `dropTelegramCopies` re-checks each moved video with `Sync.verifySafe` (processed, same length) and then
+deletes the post. Otherwise the row keeps both `yt_id` and `tg_msg`, and opens, shares and downloads from the
+Telegram original. If its YouTube video is deleted, it becomes a Telegram item again.
+
+Rows are claimed with `Db.updateIf` (a conditional `UPDATE`), so **Stop moving** and an upload lane can't both take
+the same row: whichever is second sees no row changed and leaves it.
+
+### Download to phone
+
+`AppViewModel.saveToPhone` fetches each selected Telegram original (`Telegram.download`) and `Gallery.save` copies it
+into MediaStore (`Movies/Footage Vault` or `Pictures/Footage Vault`) as a pending file. Clearing the pending flag and
+linking the row (`media_id`, `uri`, `on_phone=1`) happen inside `synchronized(MediaScanner)`, and `MediaScanner.scan`
+is synchronized too, so a scan never sees the new file as an unknown video and queues it again. Files in that folder
+keep the row's date (Android dates them by when they were saved). Videos that only YouTube has are not downloaded:
+the YouTube Data API has no download, so the app explains that and links to YouTube Studio.
+
 ## Google Photos imports (Android)
 
 `ImportActivity` takes `SEND` / `SEND_MULTIPLE` shares (and Settings → Choose videos). It hands the URIs, with the

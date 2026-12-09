@@ -75,9 +75,15 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             step { sync.pushFavourites() }
             step { sync.pushDates() }
             step { sync.checkProcessing() }
-            uploadQueued(sync, yt) { current = Auth.silentToken(applicationContext) ?: current }
+            // Videos moving from Telegram are fetched back a few at a time, uploaded, then the next few.
+            do {
+                val waiting = movesWaiting()
+                fetchMoves()
+                uploadQueued(sync, yt) { current = Auth.silentToken(applicationContext) ?: current }
+            } while (!isStopped && movesWaiting() in 1 until waiting)
             step { sync.checkProcessing() }
             step { sync.pushPendingAlbums() }
+            step { dropTelegramCopies(sync) }
             prefs.lastError = problem
         } catch (e: ApiException) {
             if (e.isQuota) prefs.pausedUntil = nextQuotaReset()
@@ -131,11 +137,12 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         suspend fun lane() {
             while (!isStopped && !quota && !prefs.userPaused) {
                 val it = synchronized(lock) {
-                    db.items("status IN ('queued','uploading') AND on_phone=1 AND attempts < 3 AND $YOUTUBE", order = "recorded ASC")
-                        .firstOrNull { c -> c.id !in busy && c.id !in skip }
+                    // New footage first; videos that are already safe on Telegram (moving to YouTube) after it.
+                    db.items("$WAITING AND attempts < 3", order = "tg_msg IS NOT NULL, recorded ASC")
+                        // Taken only if it's still waiting: "Stop moving" may have sent it back to Telegram meanwhile.
+                        .firstOrNull { c -> c.id !in busy && c.id !in skip && db.updateIf(c.id, WAITING, "status" to "uploading", "error" to null) }
                         ?.also { c ->
                             busy += c.id
-                            db.update(c.id, "status" to "uploading", "error" to null)
                             title = "Backing up · ${db.items("status IN ('queued','uploading') AND on_phone=1 AND $YOUTUBE").size} left"
                         }
                 } ?: return
@@ -208,7 +215,10 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     fail(it.id, it.attempts, "$stage: ${e.message}")
                     synchronized(lock) { skip += it.id }
                 } catch (e: java.io.FileNotFoundException) {
-                    db.update(it.id, "status" to "failed", "error" to "$stage: the file is no longer on the phone")
+                    // A video moving from Telegram still has its original there: it's fetched again on the next run.
+                    if (it.tgMsg != null) db.update(it.id, "status" to "queued", "on_phone" to false, "media_id" to null, "uri" to null,
+                        "attempts" to it.attempts + 1, "error" to "$stage: the phone copy is gone; getting it from Telegram again")
+                    else db.update(it.id, "status" to "failed", "error" to "$stage: the file is no longer on the phone")
                 } catch (e: CancellationException) {
                     // Stopped by Android, or another lane lost the network: keep the session, resume next time.
                     db.update(it.id, "status" to "queued", "error" to null)
@@ -283,6 +293,92 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         }
     }
 
+    private fun movesWaiting() = db.items(MOVE_WAITING).size
+
+    /**
+     * "Move to YouTube" for Telegram videos that are no longer on the phone: fetches a few originals back into the app's
+     * own storage (like a Google Photos import), where the YouTube lanes pick them up. Each copy is deleted once
+     * YouTube has the video (Importer.cleanBackedUp), so only a few take up space at a time.
+     */
+    private suspend fun fetchMoves() {
+        if (prefs.userPaused || System.currentTimeMillis() < prefs.pausedUntil || ImportService.running) return
+        if (movesWaiting() == 0 || !fetching.tryLock()) return
+        try {
+            if (!Telegram.ready(applicationContext)) {
+                problem = "Videos moving to YouTube are waiting for Telegram. Open Settings → Telegram."
+                return
+            }
+            while (!isStopped && !prefs.userPaused) {
+                val ahead = db.items("$MOVING AND on_phone=1 AND uri LIKE 'file:%' AND status IN ('queued','uploading') AND attempts < 3")
+                if (ahead.size >= PARALLEL_UPLOADS || ahead.sumOf { it.size } >= FETCH_AHEAD_BYTES) return
+                val it = db.items(MOVE_WAITING, order = "recorded ASC").firstOrNull() ?: return
+                if (applicationContext.filesDir.usableSpace < it.size + 300_000_000L) {
+                    problem = "Not enough free space on the phone to move ${it.name} from Telegram (${fmtSize(it.size)})."
+                    return
+                }
+                val title = "Moving to YouTube · ${db.items("$MOVING AND status IN ('queued','uploading')").size} left"
+                val shown = tryForeground(title, "Getting ${it.name} from Telegram")
+                UploadLive.fetch(it.id, 0f)
+                try {
+                    var lastPct = -1
+                    val path = Telegram.download(applicationContext, it) { done ->
+                        UploadLive.fetch(it.id, done)
+                        val pct = (done * 100).toInt().coerceIn(0, 100)
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            if (shown) setForegroundAsync(foreground(title, "Getting ${it.name} from Telegram · $pct%", pct))
+                        }
+                    }
+                    val src = java.io.File(path)
+                    val copy = java.io.File(Importer.dir(applicationContext), "tg${it.id}_${it.name.replace(Regex("""[\\/:*?"<>|]"""), "_")}")
+                    if (!src.renameTo(copy)) src.copyTo(copy, overwrite = true)
+                    Telegram.dropCopy(it.id)
+                    // Only if it's still waiting to move ("Stop moving" may have sent it back to Telegram meanwhile).
+                    val linked = db.updateIf(it.id, MOVE_WAITING, "uri" to Uri.fromFile(copy).toString(), "on_phone" to true,
+                        "size" to copy.length(), "error" to null)
+                    if (!linked) copy.delete()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: TelegramException) {
+                    when {
+                        e.isFlood -> { problem = "Telegram asked to slow down. The move continues by itself shortly."; return }
+                        e.code == 401 -> { problem = "Videos moving to YouTube are waiting for Telegram. Open Settings → Telegram."; return }
+                        e.code == 404 -> db.update(it.id, "status" to "failed", "attempts" to 3,
+                            "error" to "Its Telegram post is gone, so it can't be moved to YouTube")
+                        else -> fail(it.id, it.attempts, "Getting it from Telegram: ${e.message}")
+                    }
+                } catch (e: Exception) {
+                    if (!isStopped) problem = "Getting ${it.name} from Telegram: ${describe(e)}"
+                    return
+                } finally {
+                    UploadLive.fetch(it.id, null)
+                }
+            }
+        } finally {
+            fetching.unlock()
+        }
+    }
+
+    /**
+     * After "Move to YouTube" with "delete from Telegram" chosen: each moved video's Telegram post is deleted, but only
+     * once YouTube has finished processing the video and reports the same length.
+     */
+    private suspend fun dropTelegramCopies(sync: Sync) {
+        if (!prefs.tgMoveDelete) return
+        val moved = db.items("kind='video' AND store='youtube' AND tg_msg IS NOT NULL AND yt_id IS NOT NULL AND status='backed_up'")
+        if (moved.isEmpty() || !Telegram.ready(applicationContext)) return
+        for (it in sync.verifySafe(moved)) {
+            if (isStopped) return
+            try {
+                Telegram.delete(applicationContext, it.tgMsg!!)
+                db.update(it.id, "tg_msg" to null)
+            } catch (e: TelegramException) {
+                if (e.isFlood) return  // carries on at the next run
+                problem = "Telegram: ${e.message}"
+            }
+        }
+    }
+
     /**
      * Shows the "Backing up" notification so a long upload may keep going. Android refuses that while the app is in
      * the background (Android 12+); then the upload runs anyway, as a normal background job. If Android stops the job
@@ -327,6 +423,15 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         private val tgUploading = Mutex()
         /** Rows that go to YouTube (older rows have no store yet). */
         private const val YOUTUBE = "(store IS NULL OR store='youtube')"
+        /** Phone files ready for a YouTube lane. */
+        private const val WAITING = "status IN ('queued','uploading') AND on_phone=1 AND $YOUTUBE"
+        /** Telegram videos on their way to YouTube ("Move to YouTube"). */
+        private const val MOVING = "kind='video' AND store='youtube' AND tg_msg IS NOT NULL AND yt_id IS NULL"
+        /** ...that are no longer on the phone, so their original has to be fetched from Telegram first. */
+        private const val MOVE_WAITING = "$MOVING AND on_phone=0 AND status='queued' AND attempts < 3"
+        private val fetching = Mutex()
+        /** Originals fetched ahead of the YouTube lanes: up to this much, or one per lane. */
+        private const val FETCH_AHEAD_BYTES = 1_500_000_000L
 
         private fun constraints(prefs: Prefs) = Constraints.Builder()
             .setRequiredNetworkType(if (prefs.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

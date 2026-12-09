@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -91,7 +92,9 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
 
     val uploading = items.filter { it.status == "uploading" }.sortedBy { it.recorded }
     val failed = items.filter { it.status == "failed" }.sortedBy { it.recorded }
-    val next = items.filter { it.status == "queued" || it.status == "copied" }.sortedBy { it.recorded }
+    // New footage first, then videos moving over from Telegram: the order they upload in.
+    val next = items.filter { it.status == "queued" || it.status == "copied" }.sortedWith(compareBy({ it.isMoving }, { it.recorded }))
+    val fetching by UploadLive.fetching.collectAsState()
     val processing = items.filter { it.status == "processing" }.sortedBy { it.recorded }
     val all = uploading + failed + next + processing
     val open = { it: Item -> onOpen(all, all.indexOf(it)) }
@@ -145,6 +148,8 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
                     startsIn != null -> TrailText("in ~$startsIn")
                 }
             }, note = {
+                if (it.isMoving) Note(Icons.AutoMirrored.Outlined.Send, fetching[it.id]?.let { f -> "Getting it from Telegram · ${(f * 100).toInt()}%" }
+                    ?: "Moving here from Telegram")
                 if (it.progress > 0f && it.progress < 1f) Note(Icons.Outlined.Sync, "Continues from ${(it.progress * 100).toInt()}%")
                 if (it.error != null) Note(Icons.Outlined.ErrorOutline, "${if (it.attempts >= 3) "Stopped after 3 tries" else "Try ${it.attempts + 1} of 3"} · ${it.error}", error = true)
             })

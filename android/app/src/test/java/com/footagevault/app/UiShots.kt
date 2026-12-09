@@ -47,6 +47,10 @@ class UiShots {
     @org.junit.Before fun freshDb() {
         // Db is a singleton; each Robolectric test gets a new app, so drop the previous test's instance.
         Db::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        // AndroidX keeps one view-model factory for the whole JVM, holding the first test's app: drop it, or this test's
+        // screens would read the settings of whichever test ran before.
+        androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance")
+            .apply { isAccessible = true }.set(null, null)
         // Backup scheduling goes to WorkManager's test stand-in: nothing runs.
         androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(ctx)
     }

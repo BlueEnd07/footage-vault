@@ -89,6 +89,18 @@ Set it up once in **Settings → Telegram · photos and short videos**:
   the gallery keeps a preview, and opening one downloads the original from Telegram (it's cached, so the second
   time is instant). **Open in Telegram** is there if loading fails.
 - Other devices and the PC app don't show Telegram items yet.
+- **Move to YouTube:** if you'd rather have your videos on YouTube, **Settings → Telegram → Videos on Telegram →
+  Move to YouTube** sends every video that's only on Telegram to your channel, and switches *Videos to Telegram* to
+  **None**, so new videos go to YouTube too. Photos stay on Telegram (YouTube can't hold photos).
+  - It runs in the background with the normal backup, after anything new that's waiting. Videos still on the phone
+    upload from there; the others are fetched back from Telegram a few at a time, and each fetched copy is removed
+    once YouTube has the video. **Library → Uploading** shows them as *Moving here from Telegram*.
+  - YouTube only takes so many uploads a day, so a big move can take several days. It picks up again by itself.
+  - **Delete them from Telegram afterwards** is off by default: the original files stay in your channel as well.
+    With it on, each Telegram post is deleted only after YouTube has finished processing the video and reports the
+    same length. You can also do it later with **Delete from Telegram** in the same place. YouTube keeps its own
+    re-encoded copy and doesn't give videos back to apps, so **Download to phone** needs the Telegram file.
+  - **Stop moving** leaves the videos that haven't gone up yet on Telegram.
 - **Disconnect Telegram** signs out on this phone. The channel and its files stay in your Telegram account.
 - Telegram's rules don't promise to keep files forever, so don't treat it as the only copy of anything irreplaceable.
 
@@ -129,7 +141,14 @@ Videos already in Google Photos can be moved to YouTube through the share sheet:
   - **ring**: uploading
   - **♥**: favourite
 - **Select:** long-press a video, or tap a day's circle to select the whole day. The top bar then offers
-  **Favourite**, **Share**, **Add to album** and **Delete**.
+  **Favourite**, **Share**, **Add to album** and **Delete**, and **⋮** has **Download to phone**, **Change date** and
+  **Make unlisted**.
+- **Download to phone:** saves the selected photos and videos back into the phone's gallery, in a **Footage Vault**
+  folder (under Movies and Pictures), as the original files. A card at the top shows how far it is, with **Stop**.
+  They count as "on the phone" again, so **Free up space** can remove them later.
+  - This works for everything that's on **Telegram**. A video that lives **only on YouTube** can't be downloaded by
+    the app, because YouTube doesn't give videos back to apps. The app says how many those are and opens YouTube
+    Studio, where you can download your own videos (Content → ⋮ next to the video → Download).
 - **Pull down** to refresh from YouTube.
 
 ## Watching

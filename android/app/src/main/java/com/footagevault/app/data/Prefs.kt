@@ -79,6 +79,11 @@ class Prefs(ctx: Context) {
         get() = p.getInt("tg_short_minutes", 3)
         set(v) = p.edit { putInt("tg_short_minutes", v) }
 
+    /** After "Move to YouTube": delete each video's Telegram post once YouTube has safely got it. */
+    var tgMoveDelete: Boolean
+        get() = p.getBoolean("tg_move_delete", false)
+        set(v) = p.edit { putBoolean("tg_move_delete", v) }
+
     var lastPull: Long
         get() = p.getLong("last_pull", 0L)
         set(v) = p.edit { putLong("last_pull", v) }

@@ -83,7 +83,9 @@ object MediaScanner {
     /**
      * Adds new phone videos, and notices ones that were deleted from the phone.
      * Returns how many new videos were queued for backup.
+     * One scan at a time, and never while [Gallery] is linking a file it just saved (it would be added twice).
      */
+    @Synchronized
     fun scan(ctx: Context): Int {
         val db = Db.get(ctx)
         val prefs = Prefs(ctx)
@@ -97,7 +99,9 @@ object MediaScanner {
             if (existing != null) {
                 // Earlier versions dated some copied files by when they were saved: fix in place.
                 val row = db.item(existing)
-                if (row != null && !row.manualDate && kotlin.math.abs(row.recorded - r.recorded) > 60_000) db.update(existing, "recorded" to r.recorded)
+                // Files the app saved back itself keep their date: Android dates those by when they were saved.
+                if (row != null && !row.manualDate && row.bucket != Gallery.FOLDER && kotlin.math.abs(row.recorded - r.recorded) > 60_000)
+                    db.update(existing, "recorded" to r.recorded)
                 return@query
             }
             val backup = r.bucket in prefs.folders && r.recorded >= prefs.backupFrom

@@ -46,6 +46,11 @@ object UploadLive {
 
     fun end(id: Long) = _ups.update { it - id }
 
+    /** Originals being fetched back from Telegram to go to YouTube: id -> how far (0..1). */
+    private val _fetching = MutableStateFlow<Map<Long, Float>>(emptyMap())
+    val fetching: StateFlow<Map<Long, Float>> = _fetching.asStateFlow()
+    fun fetch(id: Long, progress: Float?) = _fetching.update { if (progress == null) it - id else it + (id to progress) }
+
     fun finished(bytes: Long) = _done.update { it.copy(count = it.count + 1, bytes = it.bytes + bytes) }
 
     /** Sum of the speeds of the uploads running side by side. */

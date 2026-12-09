@@ -62,6 +62,10 @@ data class Item(
 ) {
     val isPhoto get() = kind == "photo"
     val onTelegram get() = store == "telegram"
+    /** A video whose only backup is the Telegram channel. */
+    val isTelegramOnlyVideo get() = kind == "video" && store == "telegram" && tgMsg != null && ytId == null && status == "backed_up"
+    /** A Telegram video on its way to YouTube ("Move to YouTube"): waiting, fetched back, or uploading. */
+    val isMoving get() = kind == "video" && store == "youtube" && tgMsg != null && ytId == null
     /** A copy shared in from another app (Google Photos), kept in the app's own storage until it's backed up. */
     val isImport get() = uri?.startsWith("file:") == true
     val isBackedUp get() = status == "backed_up" || status == "youtube"
@@ -197,6 +201,10 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "vault.db", n
     }
 
     fun update(id: Long, vararg pairs: Pair<String, Any?>) = update(id, cv(*pairs))
+
+    /** Changes row [id] only if it still matches [where] (nothing else took or changed it meanwhile). True = changed. */
+    fun updateIf(id: Long, where: String, vararg pairs: Pair<String, Any?>): Boolean =
+        (writableDatabase.update("items", cv(*pairs), "id=? AND ($where)", arrayOf(id.toString())) > 0).also { if (it) bump() }
 
     /** Same change to many rows in one transaction, so the screens refresh once instead of once per row. */
     fun updateAll(ids: Collection<Long>, vararg pairs: Pair<String, Any?>) {

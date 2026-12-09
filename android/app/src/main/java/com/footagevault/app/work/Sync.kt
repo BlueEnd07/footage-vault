@@ -84,7 +84,9 @@ class Sync(private val ctx: Context, private val yt: YouTube) {
                 continue
             }
             if (it.status == "processing" || it.status == "uploading") continue
-            if (!it.onPhone) db.delete(it.id)
+            // Moved from Telegram and the post is still there: it's a Telegram item again.
+            if (it.tgMsg != null) db.update(it.id, "yt_id" to null, "store" to "telegram", "status" to "backed_up", "privacy" to null)
+            else if (!it.onPhone) db.delete(it.id)
             else db.update(it.id, "yt_id" to null, "status" to "queued", "error" to "Not on YouTube any more; uploading again")
         }
         pullPlaylists()
@@ -96,7 +98,8 @@ class Sync(private val ctx: Context, private val yt: YouTube) {
         val byName = mutableMapOf<String, MutableList<VideoInfo>>()
         for (v in infos) for (n in sourceNames(v)) byName.getOrPut(n) { mutableListOf() } += v
         val taken = db.items("yt_id IS NOT NULL").mapNotNull { it.ytId }.toMutableSet()
-        for (it in db.items("yt_id IS NULL AND on_phone=1 AND kind='video' AND (store IS NULL OR store='youtube')")) {
+        // Also videos being moved from Telegram that are no longer on the phone: no need to fetch and upload those.
+        for (it in db.items("yt_id IS NULL AND kind='video' AND (store IS NULL OR store='youtube') AND (on_phone=1 OR tg_msg IS NOT NULL)")) {
             // A video YouTube is still processing has no length yet. If this phone video has an upload under way, that
             // is its upload finishing: link it now, or it would also be added below as a YouTube-only copy.
             val m = byName[stem(it.name)]?.firstOrNull { v ->

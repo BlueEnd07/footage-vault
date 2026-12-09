@@ -398,6 +398,12 @@ fun Tile(item: Item, isSelected: Boolean, selecting: Boolean, compact: Boolean, 
 private fun Badge(item: Item, compact: Boolean, modifier: Modifier) {
     val s = if (compact) 14.dp else 22.dp
     val red = Color(0xFFD93025)
+    // Safe on Telegram and waiting to go to YouTube: not a "not backed up" warning.
+    if (item.isMoving && item.status == "queued") {
+        Icon(Icons.Outlined.CloudUpload, "Moving to YouTube", tint = Color.White,
+            modifier = modifier.size(s).background(Color.Black.copy(alpha = .55f), CircleShape).padding(if (compact) 2.dp else 4.dp))
+        return
+    }
     when (item.status) {
         "uploading" -> Box(modifier.size(s).background(Color.Black.copy(alpha = .55f), CircleShape).padding(if (compact) 2.dp else 4.dp)) {
             CircularProgressIndicator(progress = { item.progress.coerceAtLeast(.05f) }, color = Color.White,
