@@ -174,6 +174,12 @@ object Importer {
         }
     }
 
+    /** A stopped import: the copies made so far are removed again, so nothing of it is backed up. */
+    fun dropCopied(ctx: Context) {
+        val db = Db.get(ctx)
+        for (it in db.items("status='copied'")) { deleteCopy(it); db.delete(it.id) }
+    }
+
     /** Deletes the app's own copy of an imported video. */
     fun deleteCopy(it: Item) { it.uri?.let(Uri::parse)?.path?.let { p -> File(p).delete() } }
 }

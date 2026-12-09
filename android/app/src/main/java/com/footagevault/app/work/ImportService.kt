@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class ImportService : Service() {
 
-    data class Progress(val done: Int, val total: Int, val bytes: Long, val totalBytes: Long)
+    data class Progress(val done: Int, val total: Int, val bytes: Long, val totalBytes: Long, val stopping: Boolean = false)
     private class Batch(val sources: List<Importer.Source>, val album: String?, val startId: Int)
 
     companion object {
@@ -46,6 +46,9 @@ class ImportService : Service() {
         /** Copy progress while an import runs, else null. */
         val progress = _progress.asStateFlow()
         val running get() = _progress.value != null
+        @Volatile private var instance: ImportService? = null
+        /** Stops the import that's running and removes what it copied so far. Nothing of it is backed up. */
+        fun stop() { instance?.cancel() }
 
         fun start(ctx: Context, sources: List<Importer.Source>, album: String?) {
             if (sources.isEmpty()) return
@@ -70,8 +73,24 @@ class ImportService : Service() {
     private var total = 0; private var done = 0; private var totalBytes = 0L
     private val copied = ConcurrentHashMap<Uri, Long>()
     private var added = 0; private var duplicates = 0; private var failed = 0
+    /** Stop was tapped: the batch that's running skips what's left, and its copies are removed. */
+    @Volatile private var cancelled = false
+    /** The last copies are being handed to the uploader: too late for Stop. */
+    private var finishing = false
+    /** Something was queued for upload and the uploader hasn't been told yet. */
+    private var queuedSome = false
 
     override fun onBind(intent: Intent?): IBinder? = null
+    override fun onCreate() { super.onCreate(); instance = this }
+
+    private fun cancel() {
+        synchronized(lock) {
+            if (!looping || finishing) return
+            cancelled = true
+            pending.clear()
+        }
+        publish()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ServiceCompat.startForeground(this, Notify.ID_IMPORT, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -100,13 +119,18 @@ class ImportService : Service() {
     private suspend fun work() {
         var lastId = 0
         while (true) {
-            val b = synchronized(lock) { pending.removeFirstOrNull() } ?: break
+            val b = synchronized(lock) { pending.removeFirstOrNull() }
+            if (b == null) { if (finish(lastId)) return else continue }
             lastId = b.startId
             val gate = Semaphore(PARALLEL)
             b.sources.map { src ->
                 scope.async {
                     gate.withPermit {
-                        val r = Importer.import(this@ImportService, src, b.album, status = "copied") { bytes -> copied[src.uri] = bytes; publish() }
+                        if (cancelled) return@withPermit
+                        val r = Importer.import(this@ImportService, src, b.album, status = "copied") { bytes ->
+                            if (cancelled) throw java.io.IOException("Stopped")  // the half-made copy is deleted
+                            copied[src.uri] = bytes; publish()
+                        }
                         synchronized(lock) {
                             done++
                             when (r) {
@@ -119,33 +143,56 @@ class ImportService : Service() {
                     }
                 }
             }.awaitAll()
+            if (cancelled) dropStopped()
         }
-        finish(lastId)
     }
 
-    /** Everything is copied: hand the videos to the uploader in one go. */
-    private fun finish(lastId: Int) {
+    /** After Stop: remove the copies, and start counting again for anything chosen since. */
+    private fun dropStopped() {
+        Importer.dropCopied(this)
+        synchronized(lock) { cancelled = false; resetCounts() }
+    }
+
+    /** Counts start over, for the batches still waiting (call with [lock] held). */
+    private fun resetCounts() {
+        total = pending.sumOf { it.sources.size }; done = 0
+        totalBytes = pending.sumOf { b -> b.sources.sumOf { it.size.coerceAtLeast(0) } }
+        copied.clear(); added = 0; duplicates = 0; failed = 0
+    }
+
+    /**
+     * Everything is copied: hand it to the uploader in one go. Returns false if more was chosen in the meantime,
+     * which is then copied before the service ends.
+     */
+    private fun finish(lastId: Int): Boolean {
         val db = Db.get(this)
-        for (it in db.items("status='copied'")) db.update(it.id, "status" to "queued")
-        val summary = synchronized(lock) {
-            looping = false
-            Triple(added, duplicates, failed).also {
-                total = 0; done = 0; totalBytes = 0; copied.clear(); added = 0; duplicates = 0; failed = 0
-            }
+        val stopped = synchronized(lock) { finishing = true; cancelled }
+        if (stopped) Importer.dropCopied(this)
+        else for (it in db.items("status='copied'")) db.update(it.id, "status" to "queued")
+        var tell = false
+        val (summary, more) = synchronized(lock) {
+            val s = if (stopped) Triple(0, 0, 0) else Triple(added, duplicates, failed)
+            finishing = false; cancelled = false
+            resetCounts()
+            looping = pending.isNotEmpty()
+            if (s.first > 0) queuedSome = true
+            if (!looping) { _progress.value = null; tell = queuedSome; queuedSome = false }
+            s to looping
         }
-        _progress.value = null
-        if (summary.first > 0) {
+        if (summary.first + summary.second + summary.third > 0) Notify.importDone(this, summary.first, summary.second, summary.third)
+        if (more) { publish(); return false }
+        if (tell) {
             Prefs(this).lastPull = 0L  // check the channel first, so nothing already there goes up twice
             BackupWorker.runNow(this, after = true)
         }
-        Notify.importDone(this, summary.first, summary.second, summary.third)
         stopSelf(lastId)  // a newer import that started meanwhile keeps the service going
+        return true
     }
 
     @Volatile private var lastNote = 0L
 
     private fun publish() {
-        val p = synchronized(lock) { Progress(done, total, copied.values.sum(), totalBytes) }
+        val p = synchronized(lock) { Progress(done, total, copied.values.sum(), totalBytes, cancelled) }
         _progress.value = p
         val now = System.currentTimeMillis()
         if (now - lastNote < 700 && p.done < p.total) return  // the system drops faster updates anyway
@@ -155,11 +202,12 @@ class ImportService : Service() {
     }
 
     private fun notification(p: Progress? = _progress.value) = Notify.progress(this, "Copying from Google Photos",
-        if (p == null || p.total == 0) "Starting…"
+        if (p == null || p.total == 0) "Starting…" else if (p.stopping) "Stopping…"
         else "${p.done} of ${p.total} · ${BackupWorker.fmtSize(p.bytes)} of ${BackupWorker.fmtSize(p.totalBytes)}. Uploads start when all are copied.",
         if (p == null || p.totalBytes <= 0) 0 else (p.bytes * 100 / p.totalBytes).toInt().coerceIn(1, 100), screen = "uploading")
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         scope.cancel()
         _progress.value = null
         super.onDestroy()

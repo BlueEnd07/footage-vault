@@ -150,6 +150,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Stops a Google Photos import that's still copying. Its copies are removed, so nothing of it is backed up. */
+    fun stopImport() { ImportService.stop(); say("Stopped. Nothing was added.") }
+
     fun rescan() = io { MediaScanner.scan(ctx); BackupWorker.runNow(ctx) }
     fun backUpNow() { BackupWorker.runNow(ctx); say("Backing up…") }
 

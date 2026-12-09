@@ -78,6 +78,7 @@ fun LibraryScreen(
     items: List<Item>, albums: List<Db.Album>, events: List<VaultEvent>,
     onFilter: (Filter) -> Unit, onAlbum: (String) -> Unit, onEvent: (String) -> Unit, onNewAlbum: () -> Unit,
     duplicates: Int = 0, onDuplicates: () -> Unit = {},
+    copying: com.footagevault.app.work.ImportService.Progress? = null, onAddFromPhotos: () -> Unit = {},
 ) {
     val byYt = remember(items) { items.filter { it.ytId != null }.associateBy { it.ytId } }
     LazyVerticalGrid(
@@ -93,6 +94,8 @@ fun LibraryScreen(
         items(utils, key = { it.first.name }) { (f, icon, n) -> UtilityTile(f.title, icon, n) { onFilter(f) } }
         // Only when there are some: an empty fifth tile would sit alone on its own row.
         if (duplicates > 0) item(key = "dupes") { UtilityTile("Duplicates", Icons.Outlined.ContentCopy, duplicates, onDuplicates) }
+
+        item(span = { GridItemSpan(2) }, key = "addPhotos") { AddFromPhotosCard(copying, onAddFromPhotos) { onFilter(Filter.UPLOADING) } }
 
         if (events.isNotEmpty()) {
             item(span = { GridItemSpan(2) }) { SectionHead("Events", "Clips less than 3 hours apart") }

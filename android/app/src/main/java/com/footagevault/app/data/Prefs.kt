@@ -79,6 +79,11 @@ class Prefs(ctx: Context) {
         get() = p.getInt("tg_short_minutes", 3)
         set(v) = p.edit { putInt("tg_short_minutes", v) }
 
+    /** "Add from Google Photos" has been explained once; after that it opens the picker directly. */
+    var photosIntroSeen: Boolean
+        get() = p.getBoolean("photos_intro_seen", false)
+        set(v) = p.edit { putBoolean("photos_intro_seen", v) }
+
     /** After "Move to YouTube": delete each video's Telegram post once YouTube has safely got it. */
     var tgMoveDelete: Boolean
         get() = p.getBoolean("tg_move_delete", false)

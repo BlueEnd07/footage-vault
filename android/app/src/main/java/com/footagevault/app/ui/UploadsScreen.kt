@@ -86,6 +86,7 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
     val ups by UploadLive.ups.collectAsState()
     val done by UploadLive.done.collectAsState()
     val paused by vm.paused.collectAsState()
+    val copying by com.footagevault.app.work.ImportService.progress.collectAsState()
     // Time moves on between pieces too ("no progress for 1 min").
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
@@ -123,8 +124,10 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
                 }
             }
         }
+        // Still copying in from Google Photos: uploads wait for it.
+        if (copying != null) item { com.footagevault.app.CopyNotice(copying!!, vm::stopImport) }
         // Nothing moving: say why, with the one thing to do about it.
-        if (uploading.isEmpty() && next.isNotEmpty()) item {
+        else if (uploading.isEmpty() && next.isNotEmpty()) item {
             val (t, why) = vm.uploadState(items)
             Notice(if (paused) Icons.Outlined.Pause else Icons.Outlined.CloudUpload, t, why,
                 if (paused) "Resume" else "Back up now") { if (paused) vm.setPaused(false) else vm.backUpNow() }

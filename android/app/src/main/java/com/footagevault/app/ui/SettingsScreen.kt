@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -74,10 +75,7 @@ fun SettingsScreen(vm: AppViewModel, onClose: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }  // re-read prefs after a change
     fun changed() { tick++; vm.settingsChanged() }
     val folders = remember(tick) { MediaScanner.folders(ctx) }
-    // Android's photo picker (shows Google Photos videos and albums too, when the phone links it to Google Photos)
-    val pickVideos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
-        if (uris.isNotEmpty()) ctx.startActivity(importIntent(ctx, uris))
-    }
+    val addFromPhotos = rememberAddFromPhotos(vm)
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         TopAppBar(title = { Text("Settings") }, navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
@@ -122,20 +120,15 @@ fun SettingsScreen(vm: AppViewModel, onClose: () -> Unit) {
 
                 Card(Icons.AutoMirrored.Outlined.Send, "Telegram · photos and short videos") { TelegramCard(vm) }
 
-                Card(Icons.Outlined.PhotoLibrary, "Back up from Google Photos") {
-                    Text("In Google Photos, open an album, select the photos and videos, tap Share and choose Footage Vault. " +
-                        "You can name an album, and everything is backed up with its date, place and name.")
-                    Text("Pasting an album link isn't possible: Google stopped letting apps open Google Photos albums in 2025.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val photos = ctx.packageManager.getLaunchIntentForPackage("com.google.android.apps.photos")
-                            if (photos != null) ctx.startActivity(photos) else vm.say("Google Photos isn't installed")
-                        }) { Text("Open Google Photos") }
-                        OutlinedButton(onClick = {
-                            pickVideos.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        }) { Text("Choose photos & videos") }
-                    }
+                Card(Icons.Outlined.PhotoLibrary, "Add from Google Photos") {
+                    Text("Choose photos and videos in your phone's picker. They're copied in, backed up, and the copies are removed.")
+                    Row(Modifier.padding(top = 10.dp)) { Button(onClick = addFromPhotos) { Text("Choose photos and videos") } }
+                    Text("Can't see your Google Photos in the picker? Set its Cloud media app to Google Photos.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+                    TextButton(onClick = { if (!openPickerSettings(ctx)) vm.say("Open the picker, then tap ⋮ → Cloud media app") },
+                        modifier = Modifier.offset(x = (-12).dp)) { Text("Picker settings") }
+                    Text("A whole album at once: in Google Photos, select it, tap Share, then Footage Vault.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Card(Icons.Outlined.Lock, "Privacy of new uploads") {
@@ -190,13 +183,6 @@ fun SettingsScreen(vm: AppViewModel, onClose: () -> Unit) {
         }
     }
 }
-
-/** Hands picked photos and videos to the same screen as "Share → Footage Vault". */
-private fun importIntent(ctx: android.content.Context, uris: List<android.net.Uri>) =
-    android.content.Intent(ctx, com.footagevault.app.ImportActivity::class.java)
-        .setAction(android.content.Intent.ACTION_SEND_MULTIPLE).setType("*/*")
-        .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(uris))
-        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
 @Composable
 private fun key(k: Int, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }

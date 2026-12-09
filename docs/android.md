@@ -106,26 +106,39 @@ Set it up once in **Settings → Telegram · photos and short videos**:
 
 ## From Google Photos
 
-Videos already in Google Photos can be moved to YouTube through the share sheet:
-1. In Google Photos, open an album (or any view), select the photos and videos and tap **Share → Footage Vault**.
-   **Settings → Back up from Google Photos** has the same steps, an **Open Google Photos** button, and
-   **Choose videos**, which opens Android's photo picker (it shows Google Photos videos and albums too when the
-   phone's picker is linked to Google Photos).
-2. Optionally type an **album** name, or tap one of your albums. Tap **Back up**.
-3. You can close the screen. The videos are downloaded into the app in the background, three at a time, with a
-   progress notification. **Uploads wait until every video is downloaded**, so the two don't share the connection.
-   Then they upload like phone videos, under the same Wi-Fi / charging rules, with their **file name, recording date
-   and GPS** from the files (GPS only if the shared file still has it). With an album name they go into that album
-   (a YouTube playlist, made if it doesn't exist). **Library → Uploading** shows how it's going.
-4. The app's copies are deleted once YouTube has finished processing them.
+Photos and videos that are in Google Photos can be backed up too:
 
-- Videos already in your library (same file name and size or length) are skipped, and the app checks your channel
+1. **Library → Add from Google Photos.** Your phone's photo picker opens. It lists what's on the phone and, when
+   the picker is linked to Google Photos, your Google Photos library and albums.
+2. Tick what you want and confirm (the picker takes up to 100 at a time).
+3. Tap **Back up**. The app opens **Uploading**, which shows how it's going.
+
+That's all. What happens next, by itself:
+
+- Everything is first **copied into the app**, three at a time. A card at the top of **Videos** and **Uploading**
+  shows "Copying from Google Photos · 3 of 12", and there's a notification. You can close the app.
+- **Uploads start when everything is copied**, so the two don't share the connection. Then they back up like the
+  phone's own, under the same Wi-Fi / charging rules, with their **file name, recording date and GPS** from the files.
+- The app's copies are deleted once the backup is done.
+- **Stop** (on the copying card) cancels the import: what was copied so far is removed and nothing of it is backed
+  up. Your Google Photos are not touched.
+
+Good to know:
+
+- **Can't see your Google Photos in the picker?** In the picker, tap **⋮ → Cloud media app → Google Photos**.
+  **Settings → Add from Google Photos → Picker settings** opens the same setting. The app explains this the first
+  time you tap Add from Google Photos.
+- **Album:** on the Back up screen, **Add to an album** lets you type a name or tap one of your albums. They go into
+  that album (a YouTube playlist, made if it doesn't exist).
+- **A whole album at once:** in Google Photos, open the album, select everything, tap **Share → Footage Vault**.
+  You land on the same Back up screen.
+- Things already in your library (same file name and size or length) are skipped, and the app checks your channel
   before uploading, so nothing goes up twice.
 - Photos go to Telegram, so connect it first (Settings → Telegram); otherwise they wait. GIFs are left out.
-- Google Photos downloads cloud-only videos before sharing them, so you need free space for the batch. Large
-  batches are best shared a few at a time, on Wi-Fi.
-- Pasting an album link isn't possible: Google no longer lets apps read Google Photos albums or share links, so
-  selecting and sharing is the way in. For a whole library, use the PC app's [Takeout import](pc-guide.md).
+- Google Photos downloads cloud-only videos while they're copied, so you need free space for the batch. Big batches
+  are best done on Wi-Fi.
+- Pasting an album link isn't possible: Google no longer lets apps read Google Photos albums or share links.
+  For a whole library, use the PC app's [Takeout import](pc-guide.md).
 
 ## Gallery
 

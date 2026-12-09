@@ -114,7 +114,10 @@ the YouTube Data API has no download, so the app explains that and links to YouT
 
 ## Google Photos imports (Android)
 
-`ImportActivity` takes `SEND` / `SEND_MULTIPLE` shares (and Settings → Choose videos). It hands the URIs, with the
+**Library → Add from Google Photos** (`rememberAddFromPhotos`) opens Android's photo picker, which lists Google
+Photos too when it's the picker's cloud media app (an app can't tell whether it is, so the first tap explains where
+to switch it on). What's picked goes to `ImportActivity`, the one confirm step, which also takes `SEND` /
+`SEND_MULTIPLE` shares. Back up hands the URIs, with the
 read grant, to `ImportService`, a foreground service that keeps them usable after the screen closes. The service
 copies three at a time to `files/imports/`, adding each as a `copied` item (`uri` = `file:…`, bucket *Google
 Photos*). While it runs, `BackupWorker` doesn't upload; when all are copied they become `queued` in one go
@@ -123,6 +126,10 @@ recording time from the MP4 creation date (and the file name, per the date rules
 the file. A duplicate check (name + size or length) runs before and after copying, and `lastPull` is reset so the
 next run matches against the channel first. An album name is kept in `pending_album` and applied once the video has
 a YouTube id; the copy is deleted when the item becomes `backed_up`.
+
+**Stop** (`ImportService.stop`) cancels the batch that's copying: sources not started are skipped, a copy in
+progress is abandoned at its next megabyte, and every `copied` row and file is removed (`Importer.dropCopied`).
+Nothing of a stopped import is uploaded. Anything chosen after Stop is a new batch and is copied normally.
 
 ## Events and duplicates
 

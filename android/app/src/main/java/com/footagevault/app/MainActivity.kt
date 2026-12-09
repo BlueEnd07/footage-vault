@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -174,6 +175,8 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
     val update by vm.update.collectAsState()
     val updateProgress by vm.updateProgress.collectAsState()
     val saving by vm.saving.collectAsState()
+    val copying by com.footagevault.app.work.ImportService.progress.collectAsState()  // a Google Photos import that's copying
+    val addFromPhotos = com.footagevault.app.ui.rememberAddFromPhotos(vm)
     var crash by remember { mutableStateOf(CrashLog.last(ctx)) }  // saved when the app last crashed
     LaunchedEffect(Unit) { vm.checkForUpdate() }
     var page by remember { mutableStateOf<Page>(when (startScreen) { "free" -> Page.Filtered(Filter.FREE); "problems" -> Page.Filtered(Filter.PROBLEMS); "uploading" -> Page.Filtered(Filter.UPLOADING); else -> Page.Videos }) }
@@ -333,7 +336,8 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
                 Page.Library -> LibraryScreen(items, albums, events,
                     onFilter = { page = Page.Filtered(it) }, onAlbum = { page = Page.Album(it) },
                     onEvent = { page = Page.Event(it) }, onNewAlbum = { dialog = "newAlbum" },
-                    duplicates = duplicates.size, onDuplicates = { page = Page.Duplicates })
+                    duplicates = duplicates.size, onDuplicates = { page = Page.Duplicates },
+                    copying = copying, onAddFromPhotos = addFromPhotos)
                 Page.Duplicates -> DuplicatesScreen(duplicates, vm) { list, i -> open(list, i) }
                 Page.Map -> MapScreen(items) { it, list -> open(list, list.indexOf(it)) }
                 Page.Filtered(Filter.UPLOADING) -> PullToRefreshBox(isRefreshing = busy, onRefresh = vm::refresh) {
@@ -363,6 +367,7 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
                                         Notice(Icons.Outlined.Download, "Saving to the phone · ${s.done + 1} of ${s.total}",
                                             "${s.name} · ${(s.progress * 100).toInt()}%", "Stop", onAction = vm::stopSaving)
                                     }
+                                    if (p is Page.Videos) copying?.let { CopyNotice(it, vm::stopImport) }
                                     if (!signedIn) Notice(Icons.Outlined.CloudOff, "Sign in to start backing up", "Your videos stay on the phone until then.", "Sign in", onAction = vm::signIn)
                                     if (p is Page.Videos || (p is Page.Filtered && p.f == Filter.FREE)) {
                                         val free = vm.freeCandidates()
@@ -520,7 +525,7 @@ internal fun PageHead(title: String, sub: String, action: @Composable () -> Unit
 
 /** A card above the grid: what happened, and the one thing to do about it. Problems are tinted red. */
 @Composable
-internal fun Notice(icon: ImageVector, title: String, text: String, action: String, error: Boolean = false, onAction: () -> Unit) {
+internal fun Notice(icon: ImageVector, title: String, text: String, action: String?, error: Boolean = false, onAction: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(20.dp), color = if (error) c.errorContainer.copy(alpha = .55f) else c.surfaceContainer,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -530,13 +535,20 @@ internal fun Notice(icon: ImageVector, title: String, text: String, action: Stri
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(text, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-                TextButton(onClick = onAction, modifier = Modifier.offset(x = (-12).dp)) {
+                if (action != null) TextButton(onClick = onAction, modifier = Modifier.offset(x = (-12).dp)) {
                     Text(action, color = if (error) c.error else c.primary)
-                }
+                } else Spacer(Modifier.height(8.dp))
             }
         }
     }
 }
+
+/** A Google Photos import that's copying into the app: how far it is, and Stop. */
+@Composable
+internal fun CopyNotice(p: com.footagevault.app.work.ImportService.Progress, onStop: () -> Unit) = Notice(
+    Icons.Outlined.PhotoLibrary, if (p.stopping) "Stopping…" else "Copying from Google Photos",
+    if (p.stopping) "Removing what was copied so far." else "${com.footagevault.app.ui.copyLine(p)}. Uploads start when all are copied. You can close the app.",
+    if (p.stopping) null else "Stop", onAction = onStop)
 
 /** Backup state, like Google Photos' avatar ring: backed up / N left / waiting for Wi-Fi / paused / problems. */
 @Composable

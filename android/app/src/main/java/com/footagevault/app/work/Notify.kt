@@ -62,11 +62,11 @@ object Notify {
         post(ctx, ID_SIGNIN, "Backup paused", "Sign in to YouTube again to keep backing up.", null)
 
     fun importDone(ctx: Context, added: Int, duplicates: Int, failed: Int) {
-        val title = if (added > 0) "Copied $added video${if (added == 1) "" else "s"} from Google Photos" else "Nothing new to back up"
+        val title = if (added > 0) "Copied $added item${if (added == 1) "" else "s"} from Google Photos" else "Nothing new to back up"
         val text = listOfNotNull(
-            if (added > 0) "Uploading to YouTube in the background." else null,
+            if (added > 0) "Backing up in the background." else null,
             if (duplicates > 0) "$duplicates already in your library." else null,
-            if (failed > 0) "$failed couldn't be copied. Share them again." else null,
+            if (failed > 0) "$failed couldn't be copied. Add them again." else null,
         ).joinToString(" ")
         post(ctx, ID_IMPORT_DONE, title, text, "uploading")
     }
