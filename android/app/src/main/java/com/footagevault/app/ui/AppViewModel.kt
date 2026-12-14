@@ -306,7 +306,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Shares the files themselves: photos as images, videos as video files. Ones no longer on the phone are fetched
      * from Telegram first; a video that only lives on YouTube can only be shared as its link.
      */
-    fun share(list: List<Item>) = io {
+    fun share(list: List<Item>) = share(list, null)
+
+    /** Instagram is installed (it's in the manifest's <queries>, so Android lets us see it). */
+    fun hasInstagram(): Boolean = runCatching { ctx.packageManager.getPackageInfo(INSTAGRAM, 0) }.isSuccess
+
+    /**
+     * Opens Instagram with the files, where it asks Feed, Reel or Story. Instagram needs the files themselves, so
+     * videos that only YouTube has are left out.
+     */
+    fun shareToInstagram(list: List<Item>) {
+        val files = list.filter { (it.onPhone && it.uri != null) || it.tgMsg != null }
+        when {
+            files.isEmpty() -> say(if (list.size == 1) "Only on YouTube: Instagram needs the file itself" else "They're only on YouTube: Instagram needs the files themselves")
+            // Instagram takes at most 20 in one post (a carousel).
+            files.size > 20 -> say("Instagram takes up to 20 at a time. ${files.size} are selected.")
+            else -> {
+                if (files.size < list.size) say("${list.size - files.size} only on YouTube left out")
+                share(files, INSTAGRAM)
+            }
+        }
+    }
+
+    private fun share(list: List<Item>, to: String?) = io {
         val fetch = list.filter { !(it.onPhone && it.uri != null) && it.tgMsg != null }
         if (fetch.isNotEmpty()) say("Getting ${com.footagevault.app.data.countWords(fetch)} ready…")
         val auth = "${ctx.packageName}.files"
@@ -338,7 +360,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             send.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         withContext(Dispatchers.Main) {
-            ctx.startActivity(android.content.Intent.createChooser(send, "Share")
+            if (to != null) {
+                send.setPackage(to).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                try { ctx.startActivity(send) } catch (e: android.content.ActivityNotFoundException) { say("Instagram isn't installed") }
+            } else ctx.startActivity(android.content.Intent.createChooser(send, "Share")
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }
     }
@@ -720,6 +745,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         /** Videos per system delete prompt. */
         const val DELETE_BATCH = 200
+        const val INSTAGRAM = "com.instagram.android"
     }
 }
 

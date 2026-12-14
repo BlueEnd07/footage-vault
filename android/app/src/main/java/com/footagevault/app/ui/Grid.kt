@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -60,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -69,6 +71,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -79,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.footagevault.app.data.Item
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -111,6 +115,12 @@ private val monthShort = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefau
 /** Where each tile is on screen, so the viewer can grow out of it and shrink back into it. */
 object TileBounds { val map = HashMap<Long, Rect>() }
 
+/**
+ * Where each tile showing in the grid is right now (window coordinates), for long-press-and-drag selection.
+ * Unlike [TileBounds], tiles leave it when they scroll away.
+ */
+private val LocalTileRects = androidx.compose.runtime.staticCompositionLocalOf<HashMap<Long, Rect>?> { null }
+
 /** Pinch levels: fewer columns = bigger tiles. 7 columns switches to month headers. */
 val GRID_LEVELS = listOf(3, 4, 5, 7)
 
@@ -128,6 +138,8 @@ fun VideoGrid(
     onOpen: (Item) -> Unit,
     onToggle: (Item) -> Unit,
     onToggleDay: (List<Item>) -> Unit,
+    /** Replaces the whole selection (long-press and drag across tiles). */
+    onSelect: (Set<Long>) -> Unit,
     modifier: Modifier = Modifier,
     header: (LazyGridScope.() -> Unit)? = null,
 ) {
@@ -151,12 +163,81 @@ fun VideoGrid(
     val state = rememberLazyGridState()
     val haptics = LocalHapticFeedback.current
     val currentColumns by androidx.compose.runtime.rememberUpdatedState(columns)
+    val rects = remember { HashMap<Long, Rect>() }
+    val origin = remember { arrayOf(Offset.Zero) }
+    val currentItems by androidx.compose.runtime.rememberUpdatedState(items)
+    val currentSelected by androidx.compose.runtime.rememberUpdatedState(selected)
+    val currentOnSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
+    val scope = rememberCoroutineScope()
 
     Box(modifier.fillMaxSize()) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalTileRects provides rects) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = state,
-            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+            modifier = Modifier.fillMaxSize().onGloballyPositioned { origin[0] = it.positionInWindow() }.pointerInput(Unit) {
+                // Long-press a tile and drag, like Google Photos: everything between it and the finger is selected
+                // (or unselected, if the first one already was). Near the top or bottom edge the grid scrolls along.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    // Wait for a long press. Lifting, moving (a scroll) or a second finger (a pinch) gives it up.
+                    var gaveUp = false
+                    val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (!gaveUp) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val c = ev.changes.firstOrNull { it.id == down.id }
+                            if (ev.changes.size > 1 || c == null || !c.pressed || c.isConsumed ||
+                                (c.position - down.position).getDistance() > viewConfiguration.touchSlop) gaveUp = true
+                        }
+                    } == null
+                    if (!held) return@awaitEachGesture
+                    fun hit(p: Offset): Long? { val w = p + origin[0]; return rects.entries.firstOrNull { it.value.contains(w) }?.key }
+                    val list = currentItems
+                    val index = list.withIndex().associate { (i, it) -> it.id to i }
+                    val anchor = hit(down.position)?.let { index[it] } ?: return@awaitEachGesture
+                    val base = currentSelected
+                    val adding = list[anchor].id !in base
+                    var last = -1
+                    fun reach(i: Int) {
+                        if (i == last) return
+                        if (last != -1) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        last = i
+                        val range = list.subList(minOf(anchor, i), maxOf(anchor, i) + 1).map { it.id }.toSet()
+                        currentOnSelect(if (adding) base + range else base - range)
+                    }
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    reach(anchor)
+                    var pos = down.position
+                    var speed = 0f
+                    val edge = 72.dp.toPx()
+                    val fastest = 28.dp.toPx()
+                    val scroller = scope.launch {
+                        while (isActive) {
+                            if (speed != 0f) {
+                                state.scrollBy(speed)
+                                hit(pos)?.let { index[it] }?.let(::reach)
+                            }
+                            delay(16)
+                        }
+                    }
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            // Ours now: the grid doesn't scroll under the finger and the tile doesn't open.
+                            ev.changes.forEach { it.consume() }
+                            if (!c.pressed) break
+                            pos = c.position
+                            speed = when {
+                                pos.y < edge -> -fastest * ((edge - pos.y) / edge).coerceAtMost(1f)
+                                pos.y > size.height - edge -> fastest * ((pos.y - (size.height - edge)) / edge).coerceAtMost(1f)
+                                else -> 0f
+                            }
+                            hit(pos)?.let { index[it] }?.let(::reach)
+                        }
+                    } finally { scroller.cancel() }
+                }
+            }.pointerInput(Unit) {
                 // Pinch: two fingers apart = bigger tiles, together = smaller. One change per pinch.
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -215,6 +296,7 @@ fun VideoGrid(
                     }
                 }
             }
+        }
         }
         if (items.size > 30) DateScroller(state, positions)
     }
@@ -363,12 +445,16 @@ private fun DateScroller(state: androidx.compose.foundation.lazy.grid.LazyGridSt
 fun Tile(item: Item, isSelected: Boolean, selecting: Boolean, compact: Boolean, onOpen: (Item) -> Unit, onToggle: (Item) -> Unit,
          modifier: Modifier = Modifier, autoplay: Boolean = false) {
     val scale by animateFloatAsState(if (isSelected) 0.86f else 1f, label = "sel")
+    val rects = LocalTileRects.current
+    if (rects != null) androidx.compose.runtime.DisposableEffect(item.id) { onDispose { rects.remove(item.id) } }
     val shadow = TextStyle(color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, shadow = Shadow(Color.Black.copy(alpha = .6f), blurRadius = 6f))
     Box(
         modifier.aspectRatio(1f)
             .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .onGloballyPositioned { TileBounds.map[item.id] = it.boundsInWindow() }
-            .combinedClickable(onClick = { if (selecting) onToggle(item) else onOpen(item) }, onLongClick = { onToggle(item) })
+            .onGloballyPositioned { val b = it.boundsInWindow(); TileBounds.map[item.id] = b; rects?.put(item.id, b) }
+            // In the grid, a long press is the grid's (long-press and drag to select).
+            .then(if (rects != null) Modifier.clickable { if (selecting) onToggle(item) else onOpen(item) }
+                else Modifier.combinedClickable(onClick = { if (selecting) onToggle(item) else onOpen(item) }, onLongClick = { onToggle(item) }))
     ) {
         AsyncImage(
             model = item.thumbModel, contentDescription = item.name, contentScale = ContentScale.Crop,

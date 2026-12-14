@@ -89,5 +89,6 @@
     <queries>
         <package android:name="com.google.android.youtube" />
         <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.instagram.android" />
     </queries>
 </manifest>

@@ -241,6 +241,7 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
     val shown: List<Item> = shownFor(page)
     fun toggle(it: Item) { if (it.id in selected) selected.remove(it.id) else selected.add(it.id) }
     val selItems = items.filter { it.id in selected }
+    val hasInstagram = remember { vm.hasInstagram() }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snack) },
@@ -264,6 +265,9 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
                     Box {
                         IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(more, { more = false }) {
+                            if (hasInstagram) DropdownMenuItem(text = { Text("Share to Instagram") },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_instagram), null) },
+                                onClick = { more = false; vm.shareToInstagram(selItems); selected.clear() })
                             DropdownMenuItem(text = { Text("Download to phone") }, leadingIcon = { Icon(Icons.Outlined.Download, null) },
                                 onClick = { more = false; vm.saveToPhone(selItems); selected.clear() })
                             DropdownMenuItem(text = { Text("Change date") }, leadingIcon = { Icon(Icons.Outlined.EditCalendar, null) },
@@ -347,6 +351,7 @@ private fun Root(vm: AppViewModel, startScreen: String?) {
                     VideoGrid(
                         shown, selected.toSet(), selecting, columns, vm::setColumns,
                         onOpen = { open(shown, shown.indexOf(it)) }, onToggle = ::toggle,
+                        onSelect = { ids -> val now = selected.toSet(); selected.removeAll { it !in ids }; selected.addAll(ids.filter { it !in now }) },
                         onToggleDay = { day -> if (day.all { it.id in selected }) selected.removeAll(day.map { it.id }.toSet()) else day.forEach { if (it.id !in selected) selected.add(it.id) } },
                         header = {
                             item(span = { GridItemSpan(maxLineSpan) }) {

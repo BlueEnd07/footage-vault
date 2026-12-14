@@ -157,6 +157,7 @@ fun ViewerScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val hasInstagram = remember { vm.hasInstagram() }
     val pager = rememberPagerState(initialPage = start.coerceIn(0, (list.size - 1).coerceAtLeast(0))) { pages.value.size }
     var showInfo by rememberSaveable { mutableStateOf(false) }
     var changingDate by remember { mutableStateOf(false) }
@@ -293,6 +294,10 @@ fun ViewerScreen(
                     Text(listOfNotNull(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()).format(t), live.place).joinToString(" · "),
                         color = Color(0xFFC4C7C5), style = MaterialTheme.typography.bodySmall)
                 }
+                if (hasInstagram && ((live.onPhone && live.uri != null) || live.tgMsg != null))
+                    IconButton(onClick = { vm.shareToInstagram(listOf(live)) }) {
+                        Icon(androidx.compose.ui.res.painterResource(com.footagevault.app.R.drawable.ic_instagram), "Share to Instagram", tint = Color.White)
+                    }
                 if (live.ytId != null) IconButton(onClick = { openOnYouTube(ctx, live.ytId) }) { Icon(Icons.Outlined.OpenInNew, "Open on YouTube", tint = Color.White) }
             }
 
