@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,6 +20,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.footagevault.app.data.MovePlan
 import com.footagevault.app.data.countWords
 import com.footagevault.app.net.Telegram
 import com.footagevault.app.work.BackupWorker
@@ -164,6 +168,8 @@ private fun MoveToYouTube(vm: AppViewModel, onMoved: () -> Unit) {
     var deleting by remember { mutableStateOf(vm.prefs.tgMoveDelete) }
     var askMove by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
+    var perDay by remember { mutableIntStateOf(vm.prefs.moveDailyLimit) }
+    var atNight by remember { mutableStateOf(vm.prefs.moveAtNight) }
     if (only.isEmpty() && moving.isEmpty() && both.isEmpty()) return
 
     Text("Videos on Telegram", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
@@ -177,6 +183,9 @@ private fun MoveToYouTube(vm: AppViewModel, onMoved: () -> Unit) {
         Text("${countWords(only)} (${BackupWorker.fmtSize(only.sumOf { it.size })}) ${if (only.size == 1) "is" else "are"} only on Telegram.",
             style = small, color = muted)
         Button(onClick = { askMove = true }) { Text("Move to YouTube") }
+    }
+    if (moving.isNotEmpty() || only.isNotEmpty()) MovePace(perDay, atNight) { n, night ->
+        perDay = n; atNight = night; vm.setMovePace(n, night)
     }
     if (both.isNotEmpty()) {
         if (deleting) Text("${countWords(both)} moved to YouTube. Their Telegram copies are deleted as YouTube confirms each one.", style = small, color = muted)
@@ -196,8 +205,8 @@ private fun MoveToYouTube(vm: AppViewModel, onMoved: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("They upload to your YouTube channel in the background, after anything new that's waiting. " +
                         "New videos go to YouTube from now on. Photos stay on Telegram: YouTube can't hold photos.")
-                    Text("YouTube only takes so many uploads a day, so a big move can take several days. It picks up again by itself.",
-                        style = small, color = muted)
+                    Text(MovePlan.describe(vm.prefs) + (if (perDay > 0 && only.size > perDay) ": about ${(only.size + perDay - 1) / perDay} days for all of them" else "") +
+                        ". You can change that under the button. It carries on by itself.", style = small, color = muted)
                     Row(Modifier.fillMaxWidth().clickable { delete = !delete }, verticalAlignment = Alignment.Top) {
                         Checkbox(delete, { delete = it })
                         Column(Modifier.padding(top = 12.dp)) {
@@ -223,4 +232,17 @@ private fun MoveToYouTube(vm: AppViewModel, onMoved: () -> Unit) {
             "After that only YouTube's re-encoded copy is left, and YouTube doesn't give videos back to apps: " +
             "Download to phone won't work for these any more.",
         "Delete from Telegram", onConfirm = { askDelete = false; deleting = true; vm.deleteMovedFromTelegram() }, onDismiss = { askDelete = false })
+}
+
+/** How fast videos move, so a big move doesn't use up YouTube's daily limit before new videos get a turn. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MovePace(perDay: Int, atNight: Boolean, onChange: (Int, Boolean) -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text("Videos to move a day", modifier = Modifier.padding(top = 4.dp))
+    Text("Leaves the rest of YouTube's daily limit for your new videos.", style = MaterialTheme.typography.bodySmall, color = muted)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (n in MovePlan.LIMITS) FilterChip(perDay == n, { onChange(n, atNight) }, { Text(if (n == 0) "No limit" else "$n") })
+    }
+    Toggle("Only at night", "${MovePlan.NIGHT_TEXT}. New videos still upload any time.", atNight) { onChange(perDay, it) }
 }

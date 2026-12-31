@@ -63,6 +63,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -567,6 +568,7 @@ private fun StatusPill(items: List<Item>, signedIn: Boolean, vm: AppViewModel, o
         vm.prefs.userPaused && pending > 0 -> Triple(Icons.Outlined.PauseCircle, "Paused", onOpen)
         System.currentTimeMillis() < vm.prefs.pausedUntil && pending > 0 -> Triple(Icons.Outlined.PauseCircle, "Daily limit", onOpen)
         up != null -> Triple(null, "$pending left", onOpen)
+        vm.onlyMovesLater(items) -> Triple(Icons.Outlined.Schedule, "$pending to move", onOpen)
         pending > 0 -> Triple(if (vm.prefs.wifiOnly) Icons.Outlined.Wifi else Icons.Outlined.CloudOff, "$pending waiting", onOpen)
         failed > 0 -> Triple(Icons.Outlined.ErrorOutline, "$failed problem${if (failed == 1) "" else "s"}", onOpen)
         else -> Triple(Icons.Outlined.CloudDone, "Backed up", onOpen)

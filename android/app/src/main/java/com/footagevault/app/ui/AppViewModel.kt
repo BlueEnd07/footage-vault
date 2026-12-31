@@ -10,6 +10,7 @@ import com.footagevault.app.data.Db
 import com.footagevault.app.data.Item
 import com.footagevault.app.data.combinedProgress
 import com.footagevault.app.data.MediaScanner
+import com.footagevault.app.data.MovePlan
 import com.footagevault.app.data.Prefs
 import com.footagevault.app.data.Router
 import com.footagevault.app.net.ApiException
@@ -110,6 +111,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         BackupWorker.runNow(ctx)
     }
 
+    /** All that's left to upload is videos moving from Telegram, and none of those may start yet ([MovePlan]). */
+    fun onlyMovesLater(items: List<Item>): Boolean {
+        val waiting = items.filter { it.isPending && it.status != "processing" }
+        return waiting.isNotEmpty() && waiting.all { it.needsMoveSlot && it.status == "queued" } && MovePlan.nextStart(prefs) != null
+    }
+
     /** Why videos haven't uploaded yet, in plain words (Uploading page). */
     fun uploadState(items: List<Item>): Pair<String, String> {
         val pending = items.filter { it.isPending }
@@ -131,6 +138,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "Open Settings → Telegram and sign in to back these up."
             !prefs.signedIn && pending.any { !it.onTelegram } -> "Not signed in" to "Sign in to YouTube (Settings) to start uploading."
             prefs.userPaused -> "Backup is paused" to "Nothing is lost: each video continues where it stopped when you resume."
+            onlyMovesLater(items) -> {
+                val at = java.time.format.DateTimeFormatter.ofPattern("EEE h:mm a").format(MovePlan.nextStart(prefs) ?: java.time.ZonedDateTime.now())
+                (if (System.currentTimeMillis() < prefs.pausedUntil) "Daily upload limit reached"
+                    else if (MovePlan.used(prefs) >= prefs.moveDailyLimit && prefs.moveDailyLimit > 0) "Today's moves are done"
+                    else "Telegram videos move at night") to
+                    "The next ones start $at (${MovePlan.describe(prefs).replaceFirstChar(Char::lowercase)}). New videos still upload any time. " +
+                    "Change it in Settings → Telegram."
+            }
             System.currentTimeMillis() < prefs.pausedUntil -> "Daily upload limit reached" to
                 "Long videos continue by themselves after $resume."
             ImportService.progress.value != null -> ImportService.progress.value!!.let { c ->
@@ -718,6 +733,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.lastPull = 0L  // check the channel first: ones that are already there aren't uploaded again
         BackupWorker.runNow(ctx)
         say(when (n) { 0 -> "New videos go to YouTube from now on"; 1 -> "Moving 1 video to YouTube"; else -> "Moving $n videos to YouTube" })
+    }
+
+    /** How many Telegram videos move a day (0 = no limit), and whether only at night. */
+    fun setMovePace(perDay: Int = prefs.moveDailyLimit, atNight: Boolean = prefs.moveAtNight) {
+        prefs.moveDailyLimit = perDay
+        prefs.moveAtNight = atNight
+        BackupWorker.runNow(ctx)  // more may be allowed right now
     }
 
     /** Videos that haven't gone up yet stay on Telegram after all. One that's uploading right now finishes. */

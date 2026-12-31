@@ -95,6 +95,12 @@ copy once the row is `backed_up`. At most three copies (or 1.5 GB) are fetched a
 uploads are paused or over the daily limit. The upload uses the same title and description as any other
 (`Sync.uploadMeta`), and the channel is pulled first, so a video that is already there is linked instead of uploaded.
 
+`data/MovePlan.kt` sets the pace: `Prefs.moveDailyLimit` moves (default 10, 0 = no limit) per YouTube day (midnight
+Pacific, when the quota resets), and with `Prefs.moveAtNight` (default on) only from 10 PM to 6 AM phone time.
+`BackupWorker.takeNext` takes a move for each moving row it hands to a lane; it's given back if the upload session
+doesn't get created. A row that already has an `upload_url` continues at any time and doesn't count again. `fetchMoves`
+never fetches more than the moves that are left, so nothing sits on the phone all day.
+
 The Telegram post is only deleted when `Prefs.tgMoveDelete` is on (the dialog's checkbox, or **Delete from Telegram**
 later): `dropTelegramCopies` re-checks each moved video with `Sync.verifySafe` (processed, same length) and then
 deletes the post. Otherwise the row keeps both `yt_id` and `tg_msg`, and opens, shares and downloads from the

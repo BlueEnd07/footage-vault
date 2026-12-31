@@ -17,7 +17,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.footagevault.app.data.Db
 import com.footagevault.app.data.Importer
+import com.footagevault.app.data.Item
 import com.footagevault.app.data.MediaScanner
+import com.footagevault.app.data.MovePlan
 import com.footagevault.app.data.Prefs
 import com.footagevault.app.net.ApiException
 import com.footagevault.app.net.Auth
@@ -120,6 +122,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         var shown = false
         var title = "Backing up"
         var lastShown = -1  // percent and number of videos last shown
+        // Left over from a run that was cut off. Nothing else is uploading now, and a move may have to wait for the night.
+        for (m in db.items("$MOVING AND status='uploading'")) db.update(m.id, "status" to "queued")
 
         fun showProgress() {
             if (!shown) return
@@ -136,16 +140,13 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
         suspend fun lane() {
             while (!isStopped && !quota && !prefs.userPaused) {
-                val it = synchronized(lock) {
-                    // New footage first; videos that are already safe on Telegram (moving to YouTube) after it.
-                    db.items("$WAITING AND attempts < 3", order = "tg_msg IS NOT NULL, recorded ASC")
-                        // Taken only if it's still waiting: "Stop moving" may have sent it back to Telegram meanwhile.
-                        .firstOrNull { c -> c.id !in busy && c.id !in skip && db.updateIf(c.id, WAITING, "status" to "uploading", "error" to null) }
-                        ?.also { c ->
-                            busy += c.id
-                            title = "Backing up · ${db.items("status IN ('queued','uploading') AND on_phone=1 AND $YOUTUBE").size} left"
-                        }
+                val (it, slot) = synchronized(lock) {
+                    takeNext(db, prefs) { c -> c.id in busy || c.id in skip }?.also { (c, _) ->
+                        busy += c.id
+                        title = "Backing up · ${db.items("status IN ('queued','uploading') AND on_phone=1 AND $YOUTUBE").size} left"
+                    }
                 } ?: return
+                var move = slot  // one of the day's moves, given back if the upload doesn't get started
                 if (!shown) shown = tryForeground(title, it.name)
                 var stage = "Starting"  // what the lane was doing, for the error shown on the Uploading screen
                 fun finished(result: JSONObject) {
@@ -177,8 +178,13 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     }
                     if (done == null) {
                         if (session == null) {
+                            if (it.isMoving && move == null) {  // its earlier session expired, so it starts (and counts) again
+                                move = MovePlan.take(prefs)
+                                if (move == null) { db.update(it.id, "status" to "queued", "progress" to 0f); continue }
+                            }
                             stage = "Starting the upload"
                             session = yt.startUpload(sync.uploadMeta(it), it.size)
+                            move = null  // started: it counts
                             db.update(it.id, "upload_url" to session)
                         }
                         val progress = longArrayOf(start, it.size)
@@ -232,6 +238,7 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     fail(it.id, it.attempts, "$stage: ${describe(e)}")
                     synchronized(lock) { skip += it.id }
                 } finally {
+                    move?.let { day -> MovePlan.giveBack(prefs, day) }
                     live.remove(it.id)
                     UploadLive.end(it.id)
                     synchronized(lock) { busy -= it.id }
@@ -298,11 +305,12 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     /**
      * "Move to YouTube" for Telegram videos that are no longer on the phone: fetches a few originals back into the app's
      * own storage (like a Google Photos import), where the YouTube lanes pick them up. Each copy is deleted once
-     * YouTube has the video (Importer.cleanBackedUp), so only a few take up space at a time.
+     * YouTube has the video (Importer.cleanBackedUp), so only a few take up space at a time. Nothing is fetched that
+     * can't go up yet (the number of moves a day, and only at night: [MovePlan]).
      */
     private suspend fun fetchMoves() {
         if (prefs.userPaused || System.currentTimeMillis() < prefs.pausedUntil || ImportService.running) return
-        if (movesWaiting() == 0 || !fetching.tryLock()) return
+        if (movesWaiting() == 0 || MovePlan.left(prefs) == 0 || !fetching.tryLock()) return
         try {
             if (!Telegram.ready(applicationContext)) {
                 problem = "Videos moving to YouTube are waiting for Telegram. Open Settings → Telegram."
@@ -311,6 +319,8 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             while (!isStopped && !prefs.userPaused) {
                 val ahead = db.items("$MOVING AND on_phone=1 AND uri LIKE 'file:%' AND status IN ('queued','uploading') AND attempts < 3")
                 if (ahead.size >= PARALLEL_UPLOADS || ahead.sumOf { it.size } >= FETCH_AHEAD_BYTES) return
+                val ready = db.items("$MOVING AND on_phone=1 AND status='queued' AND upload_url IS NULL AND attempts < 3").size
+                if (ready >= MovePlan.left(prefs)) return  // enough on the phone for the moves that are left today
                 val it = db.items(MOVE_WAITING, order = "recorded ASC").firstOrNull() ?: return
                 if (applicationContext.filesDir.usableSpace < it.size + 300_000_000L) {
                     problem = "Not enough free space on the phone to move ${it.name} from Telegram (${fmtSize(it.size)})."
@@ -432,6 +442,21 @@ class BackupWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         private val fetching = Mutex()
         /** Originals fetched ahead of the YouTube lanes: up to this much, or one per lane. */
         private const val FETCH_AHEAD_BYTES = 1_500_000_000L
+
+        /**
+         * The next video for a YouTube lane, marked as uploading: new footage first, then videos that are already safe
+         * on Telegram (moving to YouTube) while [MovePlan] allows. The second value is the move it took, if any.
+         */
+        internal fun takeNext(db: Db, prefs: Prefs, not: (Item) -> Boolean): Pair<Item, String?>? {
+            for (c in db.items("$WAITING AND attempts < 3", order = "tg_msg IS NOT NULL, recorded ASC")) {
+                if (not(c)) continue
+                val move = if (c.needsMoveSlot) MovePlan.take(prefs) ?: continue else null
+                // Taken only if it's still waiting: "Stop moving" may have sent it back to Telegram meanwhile.
+                if (db.updateIf(c.id, WAITING, "status" to "uploading", "error" to null)) return c to move
+                move?.let { MovePlan.giveBack(prefs, it) }
+            }
+            return null
+        }
 
         private fun constraints(prefs: Prefs) = Constraints.Builder()
             .setRequiredNetworkType(if (prefs.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

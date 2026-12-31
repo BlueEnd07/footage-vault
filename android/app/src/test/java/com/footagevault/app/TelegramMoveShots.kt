@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
@@ -127,13 +128,29 @@ class TelegramMoveShots {
             }
             rule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Stop moving"))
             rule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasText("Disconnect Telegram"))
+            rule.onNodeWithText("Only at night").performScrollTo()
             shot("move-3-moving")
+
+            // 5 a day, and today's are used up: whatever the time is, nothing more starts.
+            rule.onNodeWithText("5").performClick()
+            assertEquals(5, Prefs(ctx).moveDailyLimit)
+            repeat(5) { Prefs(ctx).apply { moveAtNight = false; com.footagevault.app.data.MovePlan.take(this); moveAtNight = true } }
 
             // Uploading page lists them as coming from Telegram.
             rule.onNodeWithContentDescription("Back").performClick()
             rule.onNodeWithText("Library").performClick()
             rule.onNodeWithText("Uploading").performClick()
             shot("move-4-uploading")
+            rule.onNodeWithText("Today's moves are done").assertExists()
+            rule.onNodeWithText("Up to 5 a day, 10 PM to 6 AM").assertExists()
+            rule.onNodeWithText("Back up now").assertDoesNotExist()
+
+            // Two left: those are up next, the other four later.
+            Prefs(ctx).apply { moveAtNight = false; moveDailyLimit = 7 }
+            rule.mainClock.advanceTimeBy(2_000)  // the page looks again every second
+            shot("move-5-some-later")
+            rule.onNodeWithText("Up next").assertExists()
+            rule.onNodeWithText("Moving from Telegram later").assertExists()
         }
     }
 }

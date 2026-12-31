@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -52,6 +53,7 @@ import coil.compose.AsyncImage
 import com.footagevault.app.Notice
 import com.footagevault.app.PageHead
 import com.footagevault.app.data.Item
+import com.footagevault.app.data.MovePlan
 import com.footagevault.app.work.BackupWorker
 import com.footagevault.app.work.UploadLive
 import java.time.Instant
@@ -94,10 +96,13 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
     val uploading = items.filter { it.status == "uploading" }.sortedBy { it.recorded }
     val failed = items.filter { it.status == "failed" }.sortedBy { it.recorded }
     // New footage first, then videos moving over from Telegram: the order they upload in.
-    val next = items.filter { it.status == "queued" || it.status == "copied" }.sortedWith(compareBy({ it.isMoving }, { it.recorded }))
+    val queue = items.filter { it.status == "queued" || it.status == "copied" }.sortedWith(compareBy({ it.isMoving }, { it.recorded }))
+    // Only so many of the moving ones go up a day, and only at night: the rest are listed apart, and don't count in the time left.
+    val later = queue.filter { it.needsMoveSlot }.drop(MovePlan.left(vm.prefs, Instant.ofEpochMilli(now)))
+    val next = queue - later.toSet()
     val fetching by UploadLive.fetching.collectAsState()
     val processing = items.filter { it.status == "processing" }.sortedBy { it.recorded }
-    val all = uploading + failed + next + processing
+    val all = uploading + failed + next + later + processing
     val open = { it: Item -> onOpen(all, all.indexOf(it)) }
 
     // ---- what's left, and roughly how long at the current speed
@@ -110,15 +115,17 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             val title = if (toSend > 0) "${BackupWorker.fmtSize(bytesLeft)} left"
+                else if (later.isNotEmpty()) "${BackupWorker.fmtSize(later.sumOf(::left))} to move"
                 else if (processing.isNotEmpty()) "Almost done" else if (failed.isNotEmpty()) "Some didn't back up" else "Everything is backed up"
             val sub = listOfNotNull(
                 if (toSend > 0) com.footagevault.app.data.countWords(uploading + next) else null,
                 if (moving && toSend > 0) "about ${fmtLeft((bytesLeft / speed).toLong())} at ${fmtRate(speed)}" else null,
+                if (later.isNotEmpty()) "${if (toSend > 0) "${later.size}" else com.footagevault.app.data.countWords(later)} from Telegram later" else null,
                 if (processing.isNotEmpty()) "${processing.size} processing on YouTube" else null,
-                if (paused && toSend > 0) "Paused" else null,
+                if (paused && toSend + later.size > 0) "Paused" else null,
             ).joinToString(" · ").ifEmpty { if (toSend > 0) "Waiting to start" else "Nothing waiting" }
             PageHead(title, sub) {
-                if (toSend > 0) FilledTonalButton(onClick = { vm.setPaused(!paused) }) {
+                if (toSend + later.size > 0) FilledTonalButton(onClick = { vm.setPaused(!paused) }) {
                     Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp)); Text(if (paused) "Resume" else "Pause")
                 }
@@ -127,10 +134,11 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
         // Still copying in from Google Photos: uploads wait for it.
         if (copying != null) item { com.footagevault.app.CopyNotice(copying!!, vm::stopImport) }
         // Nothing moving: say why, with the one thing to do about it.
-        else if (uploading.isEmpty() && next.isNotEmpty()) item {
+        else if (uploading.isEmpty() && queue.isNotEmpty()) item {
             val (t, why) = vm.uploadState(items)
-            Notice(if (paused) Icons.Outlined.Pause else Icons.Outlined.CloudUpload, t, why,
-                if (paused) "Resume" else "Back up now") { if (paused) vm.setPaused(false) else vm.backUpNow() }
+            val scheduled = !paused && vm.onlyMovesLater(items)
+            Notice(if (paused) Icons.Outlined.Pause else if (scheduled) Icons.Outlined.Schedule else Icons.Outlined.CloudUpload, t, why,
+                if (paused) "Resume" else if (scheduled) null else "Back up now") { if (paused) vm.setPaused(false) else vm.backUpNow() }
         }
         uploading.forEach { up -> item(key = "now${up.id}") { NowCard(up, ups[up.id], paused, now) { open(up) } } }
 
@@ -154,6 +162,11 @@ fun UploadsScreen(items: List<Item>, vm: AppViewModel, onOpen: (List<Item>, Int)
                 if (it.isMoving) Note(Icons.AutoMirrored.Outlined.Send, fetching[it.id]?.let { f -> "Getting it from Telegram · ${(f * 100).toInt()}%" }
                     ?: "Moving here from Telegram")
                 if (it.progress > 0f && it.progress < 1f) Note(Icons.Outlined.Sync, "Continues from ${(it.progress * 100).toInt()}%")
+                if (it.error != null) Note(Icons.Outlined.ErrorOutline, "${if (it.attempts >= 3) "Stopped after 3 tries" else "Try ${it.attempts + 1} of 3"} · ${it.error}", error = true)
+            })
+        }
+        section("Moving from Telegram later", MovePlan.describe(vm.prefs), later) { _, it ->
+            VideoRow(it, open, trail = {}, note = {
                 if (it.error != null) Note(Icons.Outlined.ErrorOutline, "${if (it.attempts >= 3) "Stopped after 3 tries" else "Try ${it.attempts + 1} of 3"} · ${it.error}", error = true)
             })
         }

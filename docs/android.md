@@ -59,8 +59,8 @@ on YouTube. After signing in, choose **Only new videos** so the ones already bac
   unlisted**. Unlisted videos play inside the app. Each change uses about 50 of YouTube's 10,000 daily units. If
   YouTube refuses, the app shows the route that always works: YouTube Studio → Content → select all → Edit →
   Visibility → Unlisted.
-- The status pill at the top shows the state: **Backed up**, **N left**, **N waiting** (for Wi-Fi), **Paused**,
-  **Daily limit** or **problems**.
+- The status pill at the top shows the state: **Backed up**, **N left**, **N waiting** (for Wi-Fi), **N to move**
+  (Telegram videos waiting for the night), **Paused**, **Daily limit** or **problems**.
 - **GIFs are skipped.** WhatsApp and keyboard "GIFs" are saved as tiny videos (for example in a *WhatsApp Animated
   Gifs* folder). Anything with "GIF" in its folder or file name is not shown and not uploaded. GIFs uploaded by older
   versions stay on YouTube until you delete them.
@@ -95,7 +95,13 @@ Set it up once in **Settings → Telegram · photos and short videos**:
   - It runs in the background with the normal backup, after anything new that's waiting. Videos still on the phone
     upload from there; the others are fetched back from Telegram a few at a time, and each fetched copy is removed
     once YouTube has the video. **Library → Uploading** shows them as *Moving here from Telegram*.
-  - YouTube only takes so many uploads a day, so a big move can take several days. It picks up again by itself.
+  - So a big move doesn't use up YouTube's daily limit before your new videos get a turn, it goes at a set pace:
+    **Videos to move a day** (10 by default; 5, 20, 50 or no limit) and **Only at night** (on by default: moves start
+    between 10 PM and 6 AM). Both are under **Videos on Telegram**. New videos still upload any time, and before the
+    moving ones. The day is YouTube's, which starts at midnight Pacific time (12:30 or 1:30 PM in India), so one night
+    never takes two days' worth. A video that's half uploaded in the morning still finishes.
+  - A big move takes several days. It picks up again by itself; **Library → Uploading → Moving from Telegram later**
+    lists what's still to come and when it starts.
   - **Delete them from Telegram afterwards** is off by default: the original files stay in your channel as well.
     With it on, each Telegram post is deleted only after YouTube has finished processing the video and reports the
     same length. You can also do it later with **Delete from Telegram** in the same place. YouTube keeps its own

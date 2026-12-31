@@ -66,6 +66,8 @@ data class Item(
     val isTelegramOnlyVideo get() = kind == "video" && store == "telegram" && tgMsg != null && ytId == null && status == "backed_up"
     /** A Telegram video on its way to YouTube ("Move to YouTube"): waiting, fetched back, or uploading. */
     val isMoving get() = kind == "video" && store == "youtube" && tgMsg != null && ytId == null
+    /** ...whose upload hasn't started: it needs one of the day's moves ([MovePlan]). A half-sent one just continues. */
+    val needsMoveSlot get() = isMoving && uploadUrl == null
     /** A copy shared in from another app (Google Photos), kept in the app's own storage until it's backed up. */
     val isImport get() = uri?.startsWith("file:") == true
     val isBackedUp get() = status == "backed_up" || status == "youtube"

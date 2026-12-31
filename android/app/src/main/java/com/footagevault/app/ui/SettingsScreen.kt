@@ -203,7 +203,7 @@ private fun Card(icon: ImageVector, title: String, content: @Composable () -> Un
 }
 
 @Composable
-private fun Toggle(title: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title)
